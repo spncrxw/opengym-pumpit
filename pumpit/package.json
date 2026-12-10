@@ -12,7 +12,7 @@
     "build": "npm --prefix ../upstream/frontend ci --ignore-scripts && npm --prefix ../upstream/frontend run build && bash scripts/stage-media.sh && node src/site/write-headers.ts",
     "test": "npm run test:worker && npm run test:app",
     "test:worker": "node --test 'test/worker/*.test.ts'",
-    "test:app": "npm --prefix ../upstream/frontend exec -- vitest run --config vitest.config.ts",
+    "test:app": "cd ../upstream/frontend && npx vitest run --config ../../pumpit/vitest.config.ts",
     "typecheck": "tsc -p tsconfig.json",
     "dev": "node src/site/dev.ts",
     "smoke": "node test/smoke.ts",

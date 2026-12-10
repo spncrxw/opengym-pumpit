@@ -57,6 +57,59 @@ export class Store {
       .run()
   }
 
+  /* ---------- Pump It: handoff users, single-use token ids, staff audit ---------- */
+
+  async getUserByMember(memberId) {
+    return rowToUser(
+      await this.db.prepare('SELECT * FROM users WHERE pumpit_member_id = ?').bind(memberId).first()
+    )
+  }
+
+  // Find-or-create. INSERT OR IGNORE against the unique index makes a race between two first
+  // handoffs harmless: both end up reading the one row that won. Name is refreshed every time.
+  async upsertMemberUser(memberId, name, id) {
+    await this.db
+      .prepare(
+        'INSERT OR IGNORE INTO users (id, name, created, pumpit_member_id) VALUES (?, ?, ?, ?)'
+      )
+      .bind(id, name, nowIso(), memberId)
+      .run()
+    await this.db
+      .prepare('UPDATE users SET name = ? WHERE pumpit_member_id = ?')
+      .bind(name, memberId)
+      .run()
+    return this.getUserByMember(memberId)
+  }
+
+  // True when this call is the first to see the jti. `keepUntil` is ms epoch.
+  async burnJti(jti, keepUntil) {
+    await this.db.prepare('DELETE FROM handoff_jti WHERE exp < ?').bind(Date.now()).run()
+    const r = await this.db
+      .prepare('INSERT OR IGNORE INTO handoff_jti (jti, exp) VALUES (?, ?)')
+      .bind(jti, keepUntil)
+      .run()
+    return (r.meta?.changes || 0) > 0
+  }
+
+  async staffAudit(rec) {
+    await this.db
+      .prepare(
+        'INSERT INTO staff_audit (ts, user_id, staff_id, staff_name, area, method, path) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(rec.ts, rec.userId, rec.staffId, rec.staffName, rec.area, rec.method, rec.path)
+      .run()
+  }
+
+  async staffChanges(userId, limit = 50) {
+    const { results } = await this.db
+      .prepare(
+        'SELECT ts, staff_name, area FROM staff_audit WHERE user_id = ? ORDER BY id DESC LIMIT ?'
+      )
+      .bind(userId, limit)
+      .all()
+    return results.map(r => ({ ts: r.ts, staff: r.staff_name, area: r.area }))
+  }
+
   /* ---------- credentials ---------- */
 
   async getCred(id) {
@@ -282,7 +335,8 @@ export class Store {
     const r = await this.db.prepare('SELECT * FROM pairings WHERE code = ?').bind(code).first()
     await this.db.batch([
       this.db.prepare('DELETE FROM pairings WHERE code = ?').bind(code),
-      this.db.prepare('DELETE FROM pairings WHERE exp < ?').bind(now)
+      this.db.prepare('DELETE FROM pairings WHERE exp < ?').bind(now),
+      this.db.prepare('DELETE FROM handoff_jti WHERE exp < ?').bind(now)
     ])
     if (!r || r.exp < now) return null
     return { uid: r.uid, exp: r.exp }
@@ -350,7 +404,8 @@ export class Store {
     const now = Date.now()
     await this.db.batch([
       this.db.prepare('DELETE FROM challenges WHERE exp < ?').bind(now),
-      this.db.prepare('DELETE FROM pairings WHERE exp < ?').bind(now)
+      this.db.prepare('DELETE FROM pairings WHERE exp < ?').bind(now),
+      this.db.prepare('DELETE FROM handoff_jti WHERE exp < ?').bind(now)
     ])
   }
 

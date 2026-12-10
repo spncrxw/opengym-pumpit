@@ -133,6 +133,7 @@ export const useStore = create((set, get) => {
   // Everything a sign-out leaves behind on this device, whichever way it was triggered.
   const clearLocalSession = () => {
     get().setUser(null)
+    set({ actor: null })
     localStorage.removeItem('gym_guest')
     localStorage.removeItem('gym_dirty')
     localStorage.removeItem(KEY)
@@ -153,6 +154,9 @@ export const useStore = create((set, get) => {
       }
     })(),
     ready: false,
+    // Pump It: who is driving this session — { kind: 'member' } or { kind: 'staff', id, name } —
+    // from /api/me. Drives the staff banner and hides the member-only settings.
+    actor: null,
     needsMobileOnboarding: false, // mobile build only — set true by boot() on a genuine first launch
 
     // Mutate a draft of S via producer fn, then persist + schedule sync.
@@ -237,6 +241,8 @@ export const useStore = create((set, get) => {
         /* */
       }
       clearLocalSession()
+      // Pump It: there is no sign-in screen to land on. The server page says how to get back in.
+      location.replace(new URL('pumpit/signed-out', document.baseURI).href)
     },
 
     // Mobile-only ("connect to my server" onboarding, see App.jsx's needsMobileOnboarding).
@@ -340,7 +346,22 @@ export const useStore = create((set, get) => {
       if (!guestAllowed(cfg)) get().setGuest(false)
       try {
         const me = await api('/api/me')
+        // Several members (and staff opening several members) share one browser origin, and the
+        // local copy of the state is pushed back to the server when it looks newer. A different
+        // profile than the one this copy belongs to must therefore start from nothing, or one
+        // member's data would be written into another's.
+        const prev = get().user
+        if (me.user && prev && prev.id !== me.user.id) {
+          localStorage.removeItem('gym_dirty')
+          localStorage.removeItem(KEY)
+          persist(clone(DEF), false)
+        } else if (me.user && !prev && hasData(get().S)) {
+          localStorage.removeItem('gym_dirty')
+          localStorage.removeItem(KEY)
+          persist(clone(DEF), false)
+        }
         get().setUser(me.user)
+        set({ actor: me.actor || null })
         await get().pullState()
         // Re-stamp the reminder's timezone on every load — keeps it correct if you're travelling,
         // without needing to revisit Settings.

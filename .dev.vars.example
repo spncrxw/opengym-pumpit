@@ -12,13 +12,10 @@ SESSION_SECRET=""
 VAPID_PUBLIC_KEY=""
 VAPID_PRIVATE_KEY=""
 
-# Comma-separated user ids that get the admin dashboard. Leave empty on a fresh instance — you
-# cannot know your own id until you have registered a profile. See worker/README.md.
-# A uid is not a credential (it is useless without the matching passkey), but it is kept out of
-# the repo so a reader cannot tell which account is worth attacking.
-ADMIN_UIDS=""
+# Pump It: the HS256 key the handoff tokens are signed with. MUST equal the value on
+# pumpit-api-dev. Local dev: any throwaway `openssl rand -hex 32`. Deployed: set by hand with
+# `npx wrangler secret put TRAINING_HANDOFF_SECRET -c wrangler.dev.jsonc`; never in a repo.
+TRAINING_HANDOFF_SECRET=""
 
-# .dev.vars also overrides anything in `vars` for `wrangler dev`, which is how local development
-# picks up settings the generic wrangler.jsonc deliberately leaves at their defaults. The smoke
-# test in worker/test/ needs invite-only on to exercise the invite paths:
-INVITE_ONLY=1
+# .dev.vars also overrides anything in `vars` for `wrangler dev`, e.g. MEDIA=off to try the
+# text-only view locally.

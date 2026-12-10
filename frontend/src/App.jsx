@@ -34,7 +34,7 @@ import Stats from './views/Stats.jsx'
 import History from './views/History.jsx'
 import Library from './views/Library.jsx'
 import Settings from './views/Settings.jsx'
-import Admin from './views/Admin.jsx'
+import StaffBanner from './components/StaffBanner.jsx'
 
 // last known scrollY per route, so back-navigation can put the page where it was
 const scrollPositions = new Map()
@@ -151,15 +151,12 @@ function Shell() {
               <Route path="/history" element={<History />} />
               <Route path="/library" element={<Library />} />
               <Route path="/settings" element={<Settings />} />
-              <Route
-                path="/admin"
-                element={user?.admin ? <Admin /> : <Navigate to="/home" replace />}
-              />
               <Route path="*" element={<Navigate to="/home" replace />} />
             </Routes>
           )}
         </ErrorBoundary>
       </div>
+      <StaffBanner />
       <TabBar onStart={startFlow} />
       <RestTimer />
       <Modals />

@@ -113,6 +113,11 @@ the published container images or the Android APK. A self-hosted instance downlo
 upstream source on first `docker compose up`; the mobile and demo builds load it from a CDN at
 runtime.
 
+**Pump It fork.** The Pump It Training deployment (`spncrxw/opengym-pumpit`) does serve this media to
+its own signed-in members, from its own Worker, copied in at build time and kept out of this
+repository (`scripts/fetch-pumpit-media.sh`). That is a use "under this notice for now", pending a
+licence from the rights holder, and it sits behind one switch (`MEDIA=off`) that stops serving it.
+
 If you want to reuse the media — in openGym or anywhere else, commercially or not — **clear it with
 the rights holder first**, and keep any attribution that accompanies it intact.
 

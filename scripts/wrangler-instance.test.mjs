@@ -65,7 +65,7 @@ test('the two real config files merge into a deployable instance config', () => 
   )
 
   // Inherited from wrangler.jsonc, and easy to lose to a sloppier merge.
-  assert.equal(merged.main, './worker/src/index.js')
+  assert.equal(merged.main, './worker/src/entry.js')
   assert.equal(merged.assets.directory, './frontend/dist/')
   assert.equal(merged.d1_databases[0].migrations_dir, './worker/migrations')
   assert.deepEqual(merged.durable_objects.bindings, [

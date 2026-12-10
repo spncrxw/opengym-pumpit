@@ -26,10 +26,16 @@ export function setRemoteAuth(base, token) {
   remoteToken = token || null
 }
 
+// Pump It: the app is mounted at /opengym/ on hosts where /api belongs to a different backend, so
+// an absolute "/api/..." must never be requested. Call sites keep their "/api/x" spelling; it is
+// turned into the relative "api/x", which the browser resolves against the page (/opengym/...).
+export const apiUrl = (path, base = '') =>
+  base ? base + path : path.startsWith('/') ? path.slice(1) : path
+
 export async function api(path, opts) {
   const headers = Object.assign({ 'Content-Type': 'application/json' }, opts && opts.headers)
   if (remoteToken) headers.Authorization = 'Bearer ' + remoteToken
-  const r = await fetch(remoteBase + path, Object.assign({}, opts, { headers }))
+  const r = await fetch(apiUrl(path, remoteBase), Object.assign({}, opts, { headers }))
   const data = await r.json().catch(() => ({}))
   if (!r.ok) {
     const e = new Error(data.error || 'HTTP ' + r.status)

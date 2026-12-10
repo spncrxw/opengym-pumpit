@@ -9,10 +9,11 @@ import type { SQLOutputValue, StatementSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { fetchTraining } from "../../src/worker/app.ts";
-import type { RestTimerNamespace, SqlDatabase, SqlResult, SqlStatement, SqlValue } from "../../src/worker/bindings.ts";
+import type { PushSchedulerNamespace, SqlDatabase, SqlResult, SqlStatement, SqlValue } from "../../src/worker/bindings.ts";
 import type { TrainingEnv } from "../../src/worker/env.ts";
 import { isRecord, parseJson } from "../../src/worker/json.ts";
 import type { JsonObject } from "../../src/worker/json.ts";
+import type { ReminderPlan } from "../../src/worker/reminders.ts";
 import type { RestJob } from "../../src/worker/rest-timers.ts";
 
 export const HANDOFF_SECRET = "test-handoff-secret-not-real";
@@ -112,8 +113,10 @@ export class FakeD1 implements SqlDatabase {
   }
 }
 
+/** A call the Worker made to the push scheduler. */
 export interface RestCall {
-  readonly kind: "schedule" | "cancel";
+  readonly kind: "schedule" | "cancel" | "plan";
+  readonly plans?: ReminderPlan[];
   readonly job?: RestJob;
   readonly userId?: string;
   readonly deviceId?: string | null;
@@ -156,13 +159,16 @@ const fakeAssets: Fetcher = {
   },
 };
 
-function fakeScheduler(restCalls: RestCall[]): RestTimerNamespace {
+function fakeScheduler(restCalls: RestCall[]): PushSchedulerNamespace {
   const scheduler = {
     schedule: async (job: RestJob) => {
       restCalls.push({ kind: "schedule", job });
     },
     cancel: async (userId: string, deviceId: string | null) => {
       restCalls.push({ kind: "cancel", userId, deviceId });
+    },
+    plan: async (userId: string, plans: ReminderPlan[]) => {
+      restCalls.push({ kind: "plan", userId, plans });
     },
   };
 
@@ -186,7 +192,7 @@ export function harness(vars: Vars = {}): Harness {
   const env: TrainingEnv = {
     DB: db,
     ASSETS: fakeAssets,
-    REST_TIMERS: fakeScheduler(restCalls),
+    SCHEDULER: fakeScheduler(restCalls),
     SESSION_SECRET: vars.SESSION_SECRET ?? "session-secret-for-tests",
     TRAINING_HANDOFF_SECRET: vars.TRAINING_HANDOFF_SECRET ?? HANDOFF_SECRET,
     BASE_PATH: "/opengym",

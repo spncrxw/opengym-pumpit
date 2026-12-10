@@ -5,7 +5,7 @@
 // server does not offer that".
 
 import { cleanNext, testPush } from "./upstream.ts";
-import type { RestTimerScheduler } from "./bindings.ts";
+import type { PushSchedulerStub } from "./bindings.ts";
 import type { Settings, TrainingEnv } from "./env.ts";
 import { LIBRARY_ID } from "./handoff.ts";
 import type { Actor } from "./handoff.ts";
@@ -16,6 +16,7 @@ import { clearedCookie, isSecure, sessionOf } from "./session.ts";
 import type { Session } from "./session.ts";
 import { Store } from "./store.ts";
 import type { AuditEntry, Plan, UserRow } from "./store.ts";
+import { remindersOf } from "./reminders.ts";
 import { changedAreas, checkPutState, commitState, forClient, isConflict, langOf } from "./sync.ts";
 import { buildTemplates, isPlanId, publicPlan, routineIdsOf, validatePlan } from "./templates.ts";
 
@@ -189,6 +190,30 @@ const getRev: Handler = async (context) => {
   return json(200, body);
 };
 
+/** The one push scheduler Durable Object: rest timers and reminders. */
+const scheduler = (env: TrainingEnv): PushSchedulerStub => env.SCHEDULER.get(env.SCHEDULER.idFromName("push-scheduler"));
+
+/**
+ * Tells the scheduler a Member's reminders, when their reminder settings are not what it was last
+ * told (users.remind): most saves leave them alone and cost it nothing. A failure leaves the save
+ * standing and the next save tries again.
+ */
+async function replan(context: ApiContext, user: UserRow, state: JsonObject): Promise<void> {
+  const plans = remindersOf(state);
+  const remind = JSON.stringify(plans);
+
+  if (remind === user.remind) return;
+
+  try {
+    await scheduler(context.env).plan(user.id, plans);
+    await context.store.setRemind(user.id, remind);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+
+    console.error("reminder planning failed", user.id, error.message);
+  }
+}
+
 function staffAudit(actor: Actor, areas: ReadonlyArray<string>, nowMs: number, path: string): AuditEntry[] {
   if (actor.kind !== "staff") return [];
 
@@ -220,10 +245,13 @@ async function putOnce(context: ApiContext, who: SignedIn, body: JsonObject, sta
     rev: commit.storedRev,
     wid: commit.wid,
     lang: langOf(commit.next),
+    nowMs: context.nowMs,
     audit,
   });
 
   if (!landed) return null;
+
+  await replan(context, who.user, commit.next);
 
   return json(200, { ok: true, ts: commit.next["_ts"] ?? null, rev: commit.rev, wid: commit.wid });
 }
@@ -326,7 +354,6 @@ const pushTest: Handler = async (context) => {
   return json(200, { ok: true });
 };
 
-const restTimers = (env: TrainingEnv): RestTimerScheduler => env.REST_TIMERS.get(env.REST_TIMERS.idFromName("rest-timers"));
 
 const restTimer: Handler = async (context) => {
   const who = await signedIn(context);
@@ -344,7 +371,7 @@ const restTimer: Handler = async (context) => {
 
   const next = read.body["next"];
 
-  await restTimers(context.env).schedule({
+  await scheduler(context.env).schedule({
     userId: who.user.id,
     deviceId: deviceIdOf(isText(read.body["deviceId"]) ? read.body["deviceId"] : null),
     due: context.nowMs + Math.min(3600, Math.round(seconds)) * 1000,
@@ -364,7 +391,7 @@ const restTimerCancel: Handler = async (context) => {
 
   if (!read.ok) return read.response;
 
-  await restTimers(context.env).cancel(who.user.id, deviceIdOf(isText(read.body["deviceId"]) ? read.body["deviceId"] : null));
+  await scheduler(context.env).cancel(who.user.id, deviceIdOf(isText(read.body["deviceId"]) ? read.body["deviceId"] : null));
 
   return json(200, { ok: true });
 };

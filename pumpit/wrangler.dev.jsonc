@@ -43,9 +43,9 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "REST_TIMERS", "class_name": "RestTimers" }]
+    "bindings": [{ "name": "SCHEDULER", "class_name": "PushScheduler" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RestTimers"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PushScheduler"] }],
   "vars": {
     "BASE_PATH": "/opengym",
     "MEDIA": "on",

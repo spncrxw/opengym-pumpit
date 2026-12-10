@@ -12,7 +12,7 @@ to the public source repository the app's "Source code" link points at):
 | Path | What |
 | --- | --- |
 | `../upstream/` | openGym v1.4.6 (`97f0c91925`), copied unchanged; Pump It's patches are separate commits, listed in `../UPSTREAM.md` |
-| `src/worker/` | the Worker: front door `app.ts`, handoff `handoff.ts`, sessions `session.ts`, API `api.ts`, D1 `store.ts`, sync `sync.ts`, templates `templates.ts`, rest-timer alarm `scheduler.ts` |
+| `src/worker/` | the Worker: front door `app.ts`, handoff `handoff.ts`, sessions `session.ts`, API `api.ts`, D1 `store.ts`, sync `sync.ts`, templates `templates.ts`, push scheduler `scheduler.ts` (rest timers `rest-timers.ts`, reminders `reminders.ts`) |
 | `src/app/` | Pump It's frontend modules (postMessage bridge, staff banner), compiled into the upstream app |
 | `migrations/` | D1 schema; new tables and columns go in new numbered files |
 | `scripts/stage-media.sh` | puts the exercise media into the build and enforces the asset limits |
@@ -64,7 +64,7 @@ Secrets (set by hand, never in a repo, doc, log or chat; same value of the hando
 ```sh
 npx wrangler secret put SESSION_SECRET -c wrangler.dev.jsonc
 npx wrangler secret put TRAINING_HANDOFF_SECRET -c wrangler.dev.jsonc
-# optional, for rest-timer alerts (web push); VAPID_SUBJECT defaults to mailto:support@pumpit.ca
+# optional, for rest-timer alerts and reminders (web push); VAPID_SUBJECT defaults to mailto:support@pumpit.ca
 npx wrangler secret put VAPID_PUBLIC_KEY -c wrangler.dev.jsonc
 npx wrangler secret put VAPID_PRIVATE_KEY -c wrangler.dev.jsonc
 ```
@@ -96,6 +96,24 @@ identical to the vendored one). Today: 6,554 stills + 6,554 clips + `NOTICE.md` 
 `MEDIA=off` (production config) `wrangler.jsonc` routes `/opengym/exercise-media/*` to the Worker, which
 answers 404. Either way the Worker injects `<meta name="pumpit-media" content="on|off">` into the app's
 `index.html`, which the app reads.
+
+## Pushes: rest timers and reminders
+
+No cron and no object per user: one Durable Object, `PushScheduler` (`idFromName("push-scheduler")`), keeps
+every pending rest timer and every Member's reminders in its SQLite and sets one alarm at the earliest due time.
+
+- Rest timer: the app schedules it when a rest starts and cancels it when the rest ends on screen; the alarm
+  sends it only to a device that never came back to cancel.
+- Reminders, as upstream's tick sends them: the day's planned workout (at the reminder time, owed 15 minutes),
+  the missed-workout nudge (20:00 or 2 h after the reminder, until 21:30; held back while the profile was
+  saved in the last 10 minutes, the sign of a workout under way), the check-in reminder, and "Your year" on
+  1 December from 18:00 (the Member's reminder zone; upstream uses the server's clock). Each goes out at most
+  once per local date (per year for the last).
+- A save tells the scheduler only when the reminder settings changed (`users.remind`); when a reminder comes
+  due, the scheduler reads that Member's push subscriptions and, if there are any, their profile once, and
+  applies upstream's own rules (`upstream/api/{queue,nudge,checkin-reminder,wrapped}.js`).
+
+Without `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` nothing is sent and the app's push switch stays off.
 
 ## Static files and the Worker
 

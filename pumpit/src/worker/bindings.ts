@@ -1,6 +1,7 @@
 // The parts of the Worker's bindings it uses, as interfaces of its own: Cloudflare's D1Database and
 // Durable Object namespace satisfy them, and so do the node:test fakes, without a cast.
 
+import type { ReminderPlan } from "./reminders.ts";
 import type { RestJob } from "./rest-timers.ts";
 
 export type SqlValue = string | number | null;
@@ -23,13 +24,14 @@ export interface SqlDatabase {
   batch<Row>(statements: SqlStatement[]): Promise<Array<SqlResult<Row>>>;
 }
 
-/** The rest-timer scheduler Durable Object's RPC methods (scheduler.ts). */
-export interface RestTimerScheduler {
+/** The push scheduler Durable Object's RPC methods (scheduler.ts). */
+export interface PushSchedulerStub {
   schedule(job: RestJob): Promise<void>;
   cancel(userId: string, deviceId: string | null): Promise<void>;
+  plan(userId: string, plans: ReminderPlan[]): Promise<void>;
 }
 
-export interface RestTimerNamespace {
+export interface PushSchedulerNamespace {
   idFromName(name: string): DurableObjectId;
-  get(id: DurableObjectId): RestTimerScheduler;
+  get(id: DurableObjectId): PushSchedulerStub;
 }

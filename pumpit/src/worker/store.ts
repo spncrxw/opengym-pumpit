@@ -16,6 +16,10 @@ export interface UserRow {
   readonly rev: number;
   readonly wid: string | null;
   readonly lang: string | null;
+  /** The reminder settings the scheduler was last told of (reminders.ts), as JSON. */
+  readonly remind: string | null;
+  /** When the profile was last written, ms. */
+  readonly wrote: number | null;
 }
 
 export interface StoredDocument {
@@ -42,6 +46,7 @@ export interface DocumentWrite {
   readonly rev: number;
   readonly wid: string;
   readonly lang: string | null;
+  readonly nowMs: number;
   readonly audit: ReadonlyArray<AuditEntry>;
 }
 
@@ -73,6 +78,8 @@ interface UserRecord {
   readonly rev: number;
   readonly wid: string | null;
   readonly lang: string | null;
+  readonly remind: string | null;
+  readonly wrote: number | null;
 }
 
 interface PlanRecord {
@@ -93,7 +100,7 @@ interface SubRecord {
 function userOf(row: UserRecord | null): UserRow | null {
   if (row === null) return null;
 
-  return { id: row.id, memberId: row.pumpit_member_id, name: row.name, rev: row.rev, wid: row.wid, lang: row.lang };
+  return { id: row.id, memberId: row.pumpit_member_id, name: row.name, rev: row.rev, wid: row.wid, lang: row.lang, remind: row.remind, wrote: row.wrote };
 }
 
 function weekOf(text: string): Record<string, string> {
@@ -186,8 +193,8 @@ export class Store {
 
     const statements = [
       this.#db
-        .prepare("UPDATE users SET rev = ?, wid = ?, lang = ? WHERE id = ? AND rev = ? AND wid IS ?")
-        .bind(write.rev, write.wid, write.lang, write.userId, write.fromRev, write.fromWid),
+        .prepare("UPDATE users SET rev = ?, wid = ?, lang = ?, wrote = ? WHERE id = ? AND rev = ? AND wid IS ?")
+        .bind(write.rev, write.wid, write.lang, write.nowMs, write.userId, write.fromRev, write.fromWid),
       this.#db.prepare(`DELETE FROM state_chunks WHERE user_id = ? AND ${won}`).bind(write.userId, write.userId, write.wid),
       ...chunksOf(JSON.stringify(write.next)).map((body, seq) =>
         this.#db
@@ -206,6 +213,11 @@ export class Store {
     const [moved] = await this.#db.batch(statements);
 
     return (moved?.meta.changes ?? 0) === 1;
+  }
+
+  /** Records the reminder settings the scheduler now holds for the user. */
+  async setRemind(userId: string, remind: string): Promise<void> {
+    await this.#db.prepare("UPDATE users SET remind = ? WHERE id = ?").bind(remind, userId).run();
   }
 
   /* ---------- staff audit ---------- */

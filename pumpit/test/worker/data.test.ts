@@ -111,7 +111,7 @@ test("compare-and-swap: of two writes from the same revision, exactly one lands"
   const me = await jsonOf(await call(h, "GET", "/api/me", cookie));
   const userId = String(recordAt(me, "user")["id"]);
   const store = new Store(h.env.DB);
-  const write = (theme: string, wid: string) => store.writeDocument({ userId, fromRev: 0, fromWid: null, next: { theme }, rev: 1, wid, lang: null, audit: [] });
+  const write = (theme: string, wid: string) => store.writeDocument({ userId, fromRev: 0, fromWid: null, next: { theme }, rev: 1, wid, lang: null, nowMs: 1, audit: [] });
 
   assert.equal(await write("dark", "w1"), true);
   assert.equal(await write("light", "w2"), false);

@@ -182,6 +182,53 @@ test("refusals: GET, a JSON body, an oversized form, no secret", async () => {
   assert.equal(reasonOf(await postHandoff(harness({ TRAINING_HANDOFF_SECRET: "" }), mint())), "invalid");
 });
 
+test("f4: a handoff from another site is refused and burns nothing (login CSRF)", async () => {
+  const h = harness();
+  const token = mint();
+
+  for (const headers of [{ "sec-fetch-site": "cross-site", origin: "https://evil.example" }, { "sec-fetch-site": "same-site" }, { origin: "https://evil.example" }]) {
+    const refused = await postHandoff(h, token, { headers });
+
+    assert.equal(reasonOf(refused), "invalid", JSON.stringify(headers));
+    assert.equal(refused.headers.get("set-cookie"), null, JSON.stringify(headers));
+  }
+
+  assert.equal(h.db.count("handoff_jti"), 0);
+  assert.equal(h.db.count("users"), 0);
+
+  // The same token still works from the portal's own page: same-origin, or an Origin that is the portal's.
+  assert.equal(cookieOf(await postHandoff(h, token, { headers: { "sec-fetch-site": "same-origin", origin: MEMBER_HOST } })).startsWith("__Secure-gymsid="), true);
+  assert.equal(cookieOf(await postHandoff(h, mint(), { headers: { origin: STAFF_HOST } })).startsWith("__Secure-gymsid="), true);
+  assert.equal(cookieOf(await postHandoff(h, mint())).startsWith("__Secure-gymsid="), true);
+});
+
+test("f8: a handoff form that declares itself too big is not read", async () => {
+  const h = harness();
+  let pulled = false;
+
+  // highWaterMark 0: nothing is pulled until something reads the body.
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        pulled = true;
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+
+  // SAFETY: `duplex: "half"` is required by undici for a stream body and is absent from the Workers RequestInit type; the request is otherwise a plain RequestInit.
+  const answer = await h.fetch(`${MEMBER_HOST}/opengym/pumpit/handoff`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "x-pumpit-portal": "member", "content-length": "9000" },
+    body,
+    duplex: "half",
+  } as RequestInit);
+
+  assert.equal(reasonOf(answer), "invalid");
+  assert.equal(pulled, false);
+});
+
 test("a forged actor or a bearer token is not a session", async () => {
   const h = harness();
   const cookie = await signIn(h);

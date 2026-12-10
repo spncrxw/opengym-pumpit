@@ -4,11 +4,12 @@
 // the Worker: wrangler's run_worker_first leaves them to the assets layer, whose _headers file
 // (site.ts) gives them the same security headers.
 
-import { handleApi, json } from "./api.ts";
+import { crossOrigin, handleApi, json } from "./api.ts";
 import { settingsOf } from "./env.ts";
 import type { Settings, TrainingEnv } from "./env.ts";
 import { actorOf, base64urlOf, verifyHandoffToken } from "./handoff.ts";
 import type { Refusal } from "./handoff.ts";
+import { declaredOver } from "./json.ts";
 import { inlineScriptHashes, signedOutPage, withMediaMeta, withSecurityHeaders } from "./pages.ts";
 import { isSecure, sessionCookie } from "./session.ts";
 import { Store } from "./store.ts";
@@ -38,6 +39,13 @@ export async function handoff(request: Request, env: TrainingEnv, settings: Sett
   const type = (request.headers.get("content-type") ?? "").toLowerCase();
 
   if (!type.startsWith("application/x-www-form-urlencoded")) return fail("invalid");
+
+  // Login CSRF: a third-party page must not be able to post its own token and swap the Member's
+  // session cookie for one of its choosing. The real caller is the portal's same-origin iframe form.
+  if (crossOrigin(request, settings)) return fail("invalid");
+
+  // A form that says it is too big is not read.
+  if (declaredOver(request, MAX_FORM)) return fail("invalid");
 
   const text = await request.text();
 

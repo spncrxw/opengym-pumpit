@@ -25,6 +25,11 @@ export function isShortText(value: JsonValue | undefined, max: number): value is
   return isText(value) && value.length > 0 && value.length <= max;
 }
 
+/** Whether the request says, in its Content-Length, that its body is over `max` bytes (so it need not be read at all). */
+export function declaredOver(request: Request, max: number): boolean {
+  return Number(request.headers.get("content-length") ?? 0) > max;
+}
+
 /** The text parsed as JSON, or undefined when it is not JSON. */
 export function parseJson(text: string): JsonValue | undefined {
   try {

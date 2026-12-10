@@ -282,3 +282,13 @@ test("f2: a profile with emoji across the chunk boundary is read back unchanged"
     assert.deepEqual(stored["workouts"], state.workouts, `pad ${pad}`);
   }
 });
+
+test("f8: a JSON body that declares itself over the limit is a 413 without being read", async () => {
+  const h = harness();
+  const cookie = await signIn(h);
+
+  const put = (length: string) =>
+    h.fetch(`${MEMBER_HOST}/opengym/api/data`, { method: "PUT", headers: { cookie, "content-type": "application/json", "content-length": length }, body: JSON.stringify({ state: { theme: "x" } }) });
+
+  assert.equal((await put(String(5 * 1024 * 1024 + 1))).status, 413);
+});

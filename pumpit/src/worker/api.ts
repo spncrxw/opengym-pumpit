@@ -9,7 +9,7 @@ import type { PushSchedulerStub } from "./bindings.ts";
 import type { Settings, TrainingEnv } from "./env.ts";
 import { LIBRARY_ID } from "./handoff.ts";
 import type { Actor } from "./handoff.ts";
-import { isFiniteNumber, isRecord, isText, parseJson } from "./json.ts";
+import { declaredOver, isFiniteNumber, isRecord, isText, parseJson } from "./json.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import { deviceIdOf, pushEndpointError, pushKeyError, sendPush } from "./push.ts";
 import { clearedCookie, isSecure, sessionOf } from "./session.ts";
@@ -110,6 +110,9 @@ async function unzipped(request: Request): Promise<string | null> {
 export async function readBody(request: Request): Promise<BodyResult> {
   const gzip = (request.headers.get("content-encoding") ?? "").toLowerCase() === "gzip";
   let text: string | null;
+
+  // A body that says it is too big is not read (a gzipped one is bounded as it is unzipped).
+  if (!gzip && declaredOver(request, MAX_BODY)) return { ok: false, response: json(413, { error: "body too large" }) };
 
   try {
     text = gzip ? await unzipped(request) : await request.text();

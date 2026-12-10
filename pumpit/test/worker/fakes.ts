@@ -265,6 +265,8 @@ export interface HandoffOptions {
   readonly portal?: string | null;
   readonly host?: string;
   readonly type?: string;
+  /** Extra request headers (Sec-Fetch-Site, Origin, Content-Length). */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 export function postHandoff(h: Harness, token: string, options: HandoffOptions = {}): Promise<Response> {
@@ -272,6 +274,8 @@ export function postHandoff(h: Harness, token: string, options: HandoffOptions =
   const portal = options.portal === undefined ? "member" : options.portal;
 
   if (portal !== null) headers.set("x-pumpit-portal", portal);
+
+  Object.entries(options.headers ?? {}).forEach(([name, value]) => headers.set(name, value));
 
   return h.fetch(`${options.host ?? MEMBER_HOST}/opengym/pumpit/handoff`, { method: "POST", headers, body: `token=${encodeURIComponent(token)}` });
 }

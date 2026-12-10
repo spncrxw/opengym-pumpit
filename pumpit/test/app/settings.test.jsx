@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Settings from '../../../upstream/frontend/src/views/Settings.jsx'
 import { OFF_MODULES, setPumpit } from '../../src/app/features.js'
+import { presetCopy } from '../../../upstream/frontend/src/lib/modules-copy.js'
 import { setUnavailableModules } from '../../../upstream/frontend/src/lib/modules.js'
 import { clearPumpitSession, setPumpitSession } from '../../src/app/session.js'
 import { DEF, useStore } from '../../../upstream/frontend/src/store/useStore.js'
@@ -157,6 +158,21 @@ describe('Settings → About and Data in Pump It Training', () => {
     expect(page.textContent).toContain('Pump It Training · based on openGym v1.4.6')
     expect(page.textContent).toContain('Exercise media © Aliaksandr Makatserchyk, Gym visual, gymvisual.com.')
     expect(page.textContent).toContain('Media licensed for use in openGym only; see NOTICE.md')
+  })
+
+  it('f9: no openGym bug report, Android app row or donation links, and no Coach in the first-run copy', () => {
+    const page = mount(<Settings page="about" />)
+    const rows = titles(page)
+
+    for (const gone of ['Report a problem', 'Get the Android app']) expect(rows, gone).not.toContain(gone)
+    expect(sectionTitles(page)).not.toContain('Support openGym')
+    expect(rows).not.toContain('Buy me a coffee')
+    expect(rows).toContain('Version')
+    expect(page.textContent).not.toContain('The Android app installs its own updates')
+    expect(presetCopy().all[1]).toBe('Streaks, themes, the lot.')
+
+    setPumpit(false)
+    expect(presetCopy().all[1]).toBe('Streaks, the Coach, themes, the lot.')
   })
 
   it('has no WebDAV backup and no Hevy import', () => {

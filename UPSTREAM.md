@@ -39,7 +39,8 @@ All under `upstream/frontend/`:
 | `src/views/Modules.jsx` | The Modules page does not ask the Zepp relay for linked watches. |
 | `src/lib/exercises.js` | The catalogue loses `img`, `gif` and the twin drawings when `<meta name="pumpit-media" content="off">` (`@pumpit/media.js`). |
 | `src/views/settings-pages.js` | `pageVisible()` hides the Integrations, API tokens, Trainer, Coach and Zepp pages (route, root and search). |
-| `src/views/Settings.jsx` | Account: passkey, OIDC, password, device-link, pairing, sign-out-everywhere, Admin, Trainer and Community rows and "Delete account" give way to `@pumpit/AccountRows.jsx` and "Changes by Pump It staff"; no passkey list is loaded; no WebDAV backup row, no Hevy import, no "Use your subscription" row; About gets the Pump It / modified-fork / Source code line (`@pumpit/AboutPumpit.jsx`). |
+| `src/views/Settings.jsx` | Account: passkey, OIDC, password, device-link, pairing, sign-out-everywhere, Admin, Trainer and Community rows and "Delete account" give way to `@pumpit/AccountRows.jsx` and "Changes by Pump It staff"; no passkey list is loaded; no WebDAV backup row, no Hevy import, no "Use your subscription" row; About gets the Pump It / modified-fork / Source code line (`@pumpit/AboutPumpit.jsx`). About also loses the "Get the Android app" row, "Report a problem" and the "Support openGym" section, and the Updates footer no longer mentions the Android app. |
+| `src/lib/modules-copy.js` | The first-run "Everything" preset no longer promises the Coach. |
 | `src/lib/sw.test.js`, `sw-media.test.js`, `sw-lazy.test.js` | The cache name only. |
 
 The Pump It tests are in `pumpit/test/app/`; `pumpit/vitest.config.ts` runs them with upstream's suite and leaves

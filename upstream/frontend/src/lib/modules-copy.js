@@ -3,6 +3,7 @@
 // and would quietly stay English. modules.js keeps the same English, which the settings search
 // matches on; modules-copy.test.js holds the two together.
 import { t } from './i18n.js'
+import { isPumpit } from '@pumpit/features.js'
 
 export const moduleCopy = () => ({
   effort: [t('Effort'), t('Rate each set in RIR or RPE, and see in Stats how hard you really push.')],
@@ -29,5 +30,6 @@ export const groupCopy = () => ({
 export const presetCopy = () => ({
   training: [t('Just training'), t('Log, plan, progress. Nothing else on the screen.')],
   body: [t('Training and body'), t('Plus weigh-ins, measurements, photos and your health apps.')],
-  all: [t('Everything'), t('Streaks, the Coach, themes, the lot.')],
+  // Pump It: the Coach is not part of this build (apps/training/UPSTREAM.md).
+  all: [t('Everything'), isPumpit() ? t('Streaks, themes, the lot.') : t('Streaks, the Coach, themes, the lot.')],
 })

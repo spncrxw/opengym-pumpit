@@ -8,7 +8,8 @@ import webpush from 'web-push'
 // so this is rebuilt per call; it is cheap and keeps the defaults in one place.
 export function config(env) {
   const ORIGIN = (env.ORIGIN || 'http://localhost:8787').replace(/\/+$/, '')
-  const SECURE = /^https:/i.test(ORIGIN)
+  // Secure unless this is plain-http local dev: a mistyped ORIGIN must not silently drop it.
+  const SECURE = !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(ORIGIN)
   const auditMax = env.AUDIT_MAX === undefined ? 5000 : +env.AUDIT_MAX
   const auditDays = +(env.AUDIT_DAYS || 0)
   // Pump It: the app lives under one prefix (default /opengym) and answers 404 anywhere else.

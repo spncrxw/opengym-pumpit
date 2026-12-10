@@ -2,7 +2,7 @@
    signed-out page and the security headers. Pure (WebCrypto only) so node:test can load it. */
 
 const SKEW_S = 30 // clock skew allowed either way, in seconds
-const MAX_LIFETIME_S = 120 // the contract mints 60; anything much longer is not from pumpit-api
+const MAX_LIFETIME_S = 90 // the contract mints 60; allow a little slack, nothing longer
 const enc = new TextEncoder()
 
 const b64uToBytes = s => {

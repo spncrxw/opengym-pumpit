@@ -2,14 +2,9 @@
 // exercise-media/ are served by the assets layer without running the Worker (wrangler
 // run_worker_first), so the security headers the Worker gives its own responses are given here.
 
-import { contentSecurityPolicy } from "../worker/pages.ts";
+import { SECURITY_HEADERS, contentSecurityPolicy } from "../worker/pages.ts";
 
-const SECURITY = [
-  `Content-Security-Policy: ${contentSecurityPolicy([])}`,
-  "X-Robots-Tag: noindex",
-  "X-Content-Type-Options: nosniff",
-  "Referrer-Policy: same-origin",
-];
+const SECURITY = [`Content-Security-Policy: ${contentSecurityPolicy([])}`, ...SECURITY_HEADERS.map(([name, value]) => `${name}: ${value}`)];
 
 /** The _headers file for an app served under `basePath` ("/opengym"). */
 export function headersFile(basePath: string): string {

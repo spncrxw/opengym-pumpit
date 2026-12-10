@@ -24,12 +24,15 @@ test("security headers on every kind of response", async () => {
 
     assert.match(csp, /frame-ancestors 'self'/, path);
     assert.match(csp, /object-src 'none'/, path);
-    assert.equal(response.headers.get("x-robots-tag"), "noindex", path);
+    assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow, noarchive", path);
+    assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000", path);
+    assert.match(response.headers.get("permissions-policy") ?? "", /^camera=\(self\), microphone=\(self\), geolocation=\(\)/, path);
     assert.equal(response.headers.get("x-content-type-options"), "nosniff", path);
     assert.equal(response.headers.get("x-frame-options"), null, path);
   }
 
-  assert.equal((await postHandoff(h, mint())).headers.get("x-robots-tag"), "noindex");
+  assert.equal((await postHandoff(h, mint())).headers.get("x-robots-tag"), "noindex, nofollow, noarchive");
+  assert.equal((await postHandoff(h, mint())).headers.get("strict-transport-security"), "max-age=31536000");
 });
 
 test("the app document: media meta injected, its inline script allowed by hash and nothing else inline", async () => {

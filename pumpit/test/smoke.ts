@@ -41,7 +41,8 @@ function list(value: JsonValue | undefined): JsonValue[] {
 /** The headers every answer carries, from the Worker or from the assets layer's _headers (R210). */
 function secured(answer: Answer): void {
   assert.match(answer.headers.get("content-security-policy") ?? "", /frame-ancestors 'self'/);
-  assert.equal(answer.headers.get("x-robots-tag"), "noindex");
+  assert.equal(answer.headers.get("x-robots-tag"), "noindex, nofollow, noarchive");
+  assert.equal(answer.headers.get("strict-transport-security"), "max-age=31536000");
   assert.equal(answer.headers.get("x-content-type-options"), "nosniff");
 }
 

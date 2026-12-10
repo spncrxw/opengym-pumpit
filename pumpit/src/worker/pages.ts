@@ -23,14 +23,26 @@ export function contentSecurityPolicy(scriptHashes: ReadonlyArray<string>): stri
   return [...BASE_CSP, ["script-src 'self'", ...scriptHashes.map((hash) => `'${hash}'`)].join(" ")].join("; ");
 }
 
-/** Every response: CSP, noindex, nosniff. No X-Frame-Options: DENY, since the portals frame this app. */
+/**
+ * The headers every response carries besides the CSP (R177): HSTS, no indexing, nosniff, same-origin
+ * referrers, and a Permissions-Policy that leaves the app only the camera and microphone it uses
+ * (photo and scan capture, voice notes) and switches off the rest it never touches. Kept short:
+ * a long header block is what R202's WebKit HTTP/3 bug trips on. The same lines are in `_headers`.
+ */
+export const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
+  ["Strict-Transport-Security", "max-age=31536000"],
+  ["Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), display-capture=()"],
+  ["X-Robots-Tag", "noindex, nofollow, noarchive"],
+  ["X-Content-Type-Options", "nosniff"],
+  ["Referrer-Policy", "same-origin"],
+];
+
+/** Every response: CSP and SECURITY_HEADERS. No X-Frame-Options: DENY, since the portals frame this app. */
 export function withSecurityHeaders(response: Response, scriptHashes: ReadonlyArray<string> = []): Response {
   const out = new Response(response.body, response);
 
   out.headers.set("Content-Security-Policy", contentSecurityPolicy(scriptHashes));
-  out.headers.set("X-Robots-Tag", "noindex");
-  out.headers.set("X-Content-Type-Options", "nosniff");
-  out.headers.set("Referrer-Policy", "same-origin");
+  SECURITY_HEADERS.forEach(([name, value]) => out.headers.set(name, value));
   out.headers.delete("X-Frame-Options");
 
   return out;
@@ -41,7 +53,7 @@ export function signedOutPage(): Response {
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex">
+<meta name="robots" content="noindex, nofollow, noarchive">
 <title>Pump It Training</title>
 <style>
 :root{color-scheme:dark light}

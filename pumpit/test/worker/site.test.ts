@@ -12,9 +12,11 @@ test("_headers: security headers on everything under the base path", () => {
   const all = lines.indexOf("/opengym/*");
 
   assert.notEqual(all, -1);
-  assert.deepEqual(lines.slice(all + 1, all + 5), [
+  assert.deepEqual(lines.slice(all + 1, all + 7), [
     `  Content-Security-Policy: ${contentSecurityPolicy([])}`,
-    "  X-Robots-Tag: noindex",
+    "  Strict-Transport-Security: max-age=31536000",
+    "  Permissions-Policy: camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), display-capture=()",
+    "  X-Robots-Tag: noindex, nofollow, noarchive",
     "  X-Content-Type-Options: nosniff",
     "  Referrer-Policy: same-origin",
   ]);

@@ -23,13 +23,31 @@ export function deviceIdOf(value: string | null): string | null {
 }
 
 /**
- * Upstream refuses endpoints that resolve to a private address, because its API container sits on a
- * home network. A Worker has no private network to reach, so only the URL's form is checked.
+ * The push services a browser's subscription can name (R182: no outbound host comes from request
+ * input). Anything else is refused, so the Worker is never a POST relay to a host the caller picked
+ * and never signs a VAPID token for one. A leading dot is a suffix match on a label boundary.
  */
+const PUSH_HOSTS: ReadonlyArray<string> = [
+  "fcm.googleapis.com",
+  "updates.push.services.mozilla.com",
+  "web.push.apple.com",
+  ".push.apple.com",
+  ".notify.windows.com",
+];
+
+function pushHost(hostname: string): boolean {
+  return PUSH_HOSTS.some((host) => (host.startsWith(".") ? hostname.endsWith(host) && hostname.length > host.length : hostname === host));
+}
+
+/** An https endpoint on a known push service, with no credentials and the default port. */
 export function pushEndpointError(endpoint: string): string | null {
   if (endpoint.length > MAX_ENDPOINT || !URL.canParse(endpoint)) return "invalid endpoint";
 
-  return new URL(endpoint).protocol === "https:" ? null : "endpoint must be https";
+  const url = new URL(endpoint);
+
+  if (url.protocol !== "https:") return "endpoint must be https";
+
+  return pushHost(url.hostname) && url.username === "" && url.password === "" && url.port === "" ? null : "endpoint is not a push service";
 }
 
 /** A subscription key: base64url, of a sane length. */

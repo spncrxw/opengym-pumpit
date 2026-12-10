@@ -358,6 +358,17 @@ async function main(): Promise<boolean> {
       },
     },
     {
+      name: "f8: a media file that is not there is a 404, never the app shell; media answers are images or videos",
+      run: async () => {
+        for (const path of ["/exercise-media/still/no-such-exercise.webp", "/exercise-media/clip/no-such-exercise.mp4", "/exercise-media/"]) {
+          const missing = await stranger.request("GET", path);
+
+          said(missing, 404);
+          assert.doesNotMatch(missing.contentType, /text\/html/, `${path} must not answer the app shell`);
+        }
+      },
+    },
+    {
       name: "static files (served without the Worker) and the Worker's own 404s carry the security headers",
       run: async () => {
         const script = readdirSync(join(appDir, "..", "upstream", "frontend", "dist", "assets")).find((name) => name.endsWith(".js"));

@@ -159,6 +159,15 @@ const fakeAssets: Fetcher = {
   },
 };
 
+const shellFallbackAssets: Fetcher = {
+  fetch: async (input, init) => {
+    const answer = assetAnswer(new Request(input, init));
+
+    return answer.status === 404 ? assetAnswer(new Request(new URL("/opengym/", new Request(input).url))) : answer;
+  },
+  connect: fakeAssets.connect,
+};
+
 function fakeScheduler(restCalls: RestCall[]): PushSchedulerNamespace {
   const scheduler = {
     schedule: async (job: RestJob) => {
@@ -179,6 +188,8 @@ function fakeScheduler(restCalls: RestCall[]): PushSchedulerNamespace {
 }
 
 export interface Vars {
+  /** An assets layer that answers the app shell for a file it lacks (not_found_handling "single-page-app"). */
+  readonly shellFallback?: boolean;
   readonly MEDIA?: string;
   readonly SESSION_SECRET?: string;
   readonly TRAINING_HANDOFF_SECRET?: string;
@@ -191,7 +202,7 @@ export function harness(vars: Vars = {}): Harness {
 
   const env: TrainingEnv = {
     DB: db,
-    ASSETS: fakeAssets,
+    ASSETS: vars.shellFallback === true ? shellFallbackAssets : fakeAssets,
     SCHEDULER: fakeScheduler(restCalls),
     SESSION_SECRET: vars.SESSION_SECRET ?? "session-secret-for-tests",
     TRAINING_HANDOFF_SECRET: vars.TRAINING_HANDOFF_SECRET ?? HANDOFF_SECRET,

@@ -89,6 +89,9 @@ async function asset(request: Request, env: TrainingEnv, settings: Settings, rel
   const answer = await env.ASSETS.fetch(new Request(request.url, request));
   const html = (answer.headers.get("content-type") ?? "").startsWith("text/html");
 
+  // A missing media file is a 404, never the app shell under an image URL (the media are never pages).
+  if (rel.startsWith(MEDIA_PREFIX) && html) return { response: notFound(), hashes: [] };
+
   return html && answer.ok && request.method === "GET" ? appDocument(answer, settings) : { response: answer, hashes: [] };
 }
 

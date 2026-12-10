@@ -77,3 +77,18 @@ test("the signed-out page renders without reflecting the reason", async () => {
 test("no SESSION_SECRET: the Worker refuses to answer", async () => {
   assert.equal((await harness({ SESSION_SECRET: "" }).fetch(`${MEMBER_HOST}/opengym/api/config`)).status, 500);
 });
+
+test("f8: a media file that is not there is a 404, even when the assets layer would answer the app shell", async () => {
+  for (const shellFallback of [false, true]) {
+    const h = harness({ shellFallback });
+
+    for (const path of ["/opengym/exercise-media/still/missing.webp", "/opengym/exercise-media/clip/missing.mp4", "/opengym/exercise-media/"]) {
+      const answer = await h.fetch(`${MEMBER_HOST}${path}`);
+
+      assert.equal(answer.status, 404, `${path} (shellFallback ${shellFallback})`);
+      assert.doesNotMatch(answer.headers.get("content-type") ?? "", /text\/html/, path);
+    }
+
+    assert.equal((await h.fetch(`${MEMBER_HOST}/opengym/exercise-media/still/0001.webp`)).status, 200);
+  }
+});

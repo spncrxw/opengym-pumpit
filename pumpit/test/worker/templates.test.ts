@@ -64,6 +64,15 @@ test("plans: create, partial update, delete; ids P-…; each write audited", asy
   );
 });
 
+test("f5: a plan id with a malformed percent-escape is a 404, not a 500", async () => {
+  const { send } = await library();
+
+  for (const id of ["%E0%A4%A", "%", "%zz", "P-%E0%A4%A"]) {
+    assert.equal((await send("DELETE", `/api/pumpit/templates/plans/${id}`)).status, 404, id);
+    assert.equal((await send("PUT", `/api/pumpit/templates/plans/${id}`, { note: "x" })).status, 404, id);
+  }
+});
+
 test("plans: bad bodies are refused", async () => {
   const { send } = await library();
   const bad = [{ week: { 1: "r1" } }, { name: "x".repeat(81), week: {} }, { name: "A", week: { 7: "r1" } }, { name: "A", week: { 1: "nope" } }, { name: "A", week: {}, note: "x".repeat(501) }];

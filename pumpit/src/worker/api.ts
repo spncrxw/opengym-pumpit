@@ -499,8 +499,15 @@ const createPlan: Handler = async (context) => {
   return json(200, { plan: publicPlan(plan) });
 };
 
+/** The plan id in the path; "" (never a plan id, so a 404) when its percent-escapes are malformed. */
 function planIdOf(context: ApiContext): string {
-  return decodeURIComponent(context.url.pathname.split("/").at(-1) ?? "");
+  try {
+    return decodeURIComponent(context.url.pathname.split("/").at(-1) ?? "");
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+
+    return "";
+  }
 }
 
 const updatePlan: Handler = async (context) => {

@@ -10,6 +10,7 @@ import { rememberDefaultLang } from '../lib/default-lang.js'
 import { guestAllowed } from '../lib/guest.js'
 // Pump It: the session's actor and the messages to the framing portal (apps/training/pumpit/src/app).
 import { setPumpitSession, clearPumpitSession } from '@pumpit/session.js'
+import { isPumpit } from '@pumpit/features.js'
 import { notifyPushed } from '@pumpit/parent.js'
 import { stateJson } from '../lib/state-json.js'
 import { MOBILE, initReminderSync, nativeLoad, nativeSave, onAppActive, readJsonFile, syncReminder, writeAutoBackup, writeJsonFile } from '../lib/mobile.js'
@@ -2308,7 +2309,7 @@ export const useStore = create((set, get) => {
       // a bookmark or a shared screenshot of the address bar must not carry it around — and waits
       // here for the sheet that redeems it (App.jsx, components/Passkeys.jsx).
       const linkCode = linkTokenFromSearch(window.location.search)
-      if (linkCode) { stripLinkFromUrl(); set({ linkCode }) }
+      if (linkCode) { stripLinkFromUrl(); if (!isPumpit()) set({ linkCode }) }   // Pump It: no device link, so a ?link= address opens nothing
       // Guests never authenticate, so an instance that turned guest mode off has no request to
       // refuse — the only way the switch reaches someone already inside is here, on their next
       // boot. Ending the session needs a positive `allow_guest: false`; see lib/guest.js for why
@@ -2323,7 +2324,7 @@ export const useStore = create((set, get) => {
       }
       // Back from the identity provider (lib/oidc.js): a fresh sign-in is a sign-in like a
       // passkey's, so this copy's question is asked (adoptProfile) before anything syncs.
-      const arrived = takeOidcReturn()?.ok === 'signed-in'
+      const arrived = takeOidcReturn()?.ok === 'signed-in' && !isPumpit()   // Pump It: no identity provider, so an ?oidc= address is not an arrival
       try {
         // Nobody is signed in and the server has just said so (`signed_in` in /api/config, made
         // with the same cookie /api/me would read): asking anyway only earns the 401 every

@@ -34,7 +34,7 @@ All under `upstream/frontend/`:
 | `public/sw.js` | Cache name `pumpit-training-rt-<build>` (renamed in `src/lib/sw*.test.js` too); notification defaults; never caches a path with `/api/` or `/pumpit/`. |
 | `vite.config.js` | `@pumpit` alias to `pumpit/src/app`, `resolve.dedupe` for react, react-dom and zustand (that folder has no `node_modules`), `server.fs.allow` one level wider. |
 | `src/main.jsx` | `startPumpit()` before the first render: portal bridge, staff banner, modules this build lacks. |
-| `src/store/useStore.js` | `boot()` hands the `/api/me` answer (actor, profile, memberId) to `@pumpit/session.js` before the user is set; `clearLocalSession()` and the 401 path clear it; `doPush()` calls `notifyPushed()` after a push the server accepted (the portal's `pumpit:library-changed`). |
+| `src/store/useStore.js` | `boot()` hands the `/api/me` answer (actor, profile, memberId) to `@pumpit/session.js` before the user is set; `clearLocalSession()` and the 401 path clear it; `doPush()` calls `notifyPushed()` after a push the server accepted (the portal's `pumpit:library-changed`); a `?link=` (device link) or `?oidc=` address is ignored. |
 | `src/App.jsx` | The sign-in screen is `@pumpit/SignedOut.jsx` (sends a visitor to `pumpit/signed-out?reason=expired`); the `/connect`, `/assistants`, `/trainer` and `/admin` routes are off; the Zepp watch relay is not started (its routes would 404 on every start). |
 | `src/views/Modules.jsx` | The Modules page does not ask the Zepp relay for linked watches. |
 | `src/lib/exercises.js` | The catalogue loses `img`, `gif` and the twin drawings when `<meta name="pumpit-media" content="off">` (`@pumpit/media.js`). |

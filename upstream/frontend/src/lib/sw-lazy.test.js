@@ -1,3 +1,4 @@
+// Pump It: the build cache is named pumpit-training-rt-<build> (public/sw.js), not opengym-rt-<build>.
 /* The code the app splits off and loads on demand (the photo and video ingest, the QR reader, the
  * local Coach) was cached only once the page had needed it with a network. The first photo added
  * offline after an update had no ingest to run. The build now lists those chunks into sw.js and
@@ -78,7 +79,7 @@ describe('the worker keeps the on-demand code too', () => {
     expect(vite).toMatch(/generateBundle\(_, bundle\) \{ lazy = lazyAssets\(bundle\) \}/)
     expect(vite).toMatch(/stampSw\(readFileSync\(sw, 'utf8'\), \{ stamp, lazy \}\)/)
     const sw = stampSw(source, { stamp: 'abc', lazy: ["./assets/it's.js"] })
-    expect(sw).toContain("const CACHE = 'opengym-rt-abc'")
+    expect(sw).toContain("const CACHE = 'pumpit-training-rt-abc'")
     expect(sw).not.toContain('__LAZY__')
   })
 })

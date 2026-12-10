@@ -71,7 +71,9 @@ import { openDeviceLinkRedeem } from './components/Passkeys.jsx'
 import { useAnimPacksBoot, useAnimOffer } from './components/Animations.jsx'
 import { useNfcTagLinks } from './components/Nfc.jsx'
 import { useRoutineLinks } from './components/RoutineShare.jsx'
-import Login from './views/Login.jsx'
+// Pump It: there is no sign-in screen; a visitor without a session is sent to the signed-out page.
+import Login from '@pumpit/SignedOut.jsx'
+import { isPumpit } from '@pumpit/features.js'
 import MobileOnboarding from './views/MobileOnboarding.jsx'
 import PermissionSteps from './views/PermissionSteps.jsx'
 import Home from './views/Home.jsx'
@@ -427,9 +429,9 @@ function Shell() {
       {isOn(S, 'body') && <Route path="/progress-photos" element={<ProgressPhotos />} />}
       {isOn(S, 'body') && <Route path="/measurements" element={<Measurements />} />}
       {/* The MCP connector's consent screen (api/oauth.js): an assistant sent the browser here. */}
-      <Route path="/connect/:id" element={<Connect />} />
+      {!isPumpit() && <Route path="/connect/:id" element={<Connect />} />}
       {/* Use your subscription: openGym as a connector in Claude, ChatGPT or Gemini (sub-connect-146). */}
-      <Route path="/assistants" element={<Assistants />} />
+      {!isPumpit() && <Route path="/assistants" element={<Assistants />} />}
       <Route path="/settings" element={<SettingsRoute />} />
       <Route path="/settings/:page" element={<SettingsRoute />} />
       {/* The Coach screens gate themselves on the instance config; the routes exist whenever the
@@ -441,10 +443,10 @@ function Shell() {
       {isOn(S, 'coach') && <Route path="/coach/setup" element={<CoachSetup />} />}
       {/* Until boot has asked /api/me, the cached user may be from before an admin grant (or there is
           none yet): a reload on /admin waits for the answer instead of bouncing to Home. */}
-      <Route path="/admin" element={user?.admin ? <Admin /> : ready ? <Navigate to="/home" replace /> : null} />
+      {!isPumpit() && <Route path="/admin" element={user?.admin ? <Admin /> : ready ? <Navigate to="/home" replace /> : null} />}
       {/* The dashboard decides for itself once the config is in, so a deep link survives the boot. */}
-      {user && <Route path="/trainer" element={<Trainer />} />}
-      {user && <Route path="/trainer/m/:id" element={<Trainer />} />}
+      {!isPumpit() && user && <Route path="/trainer" element={<Trainer />} />}
+      {!isPumpit() && user && <Route path="/trainer/m/:id" element={<Trainer />} />}
       <Route path="*" element={<Navigate to="/home" replace />} />
     </Routes>
   ))
@@ -530,7 +532,8 @@ export default function App() {
   useEffect(() => {
     let stop = null, gone = false, stopRelay = null
     if (MOBILE) startWatchSync({ useStore, useUI }).then(fn => { if (gone) fn(); else stop = fn })
-    startWatchRelay({ useStore, useUI }).then(fn => { if (gone) fn(); else stopRelay = fn }).catch(() => {})
+    // Pump It: no Zepp relay (its server routes are not served), so no 404 on every start.
+    if (!isPumpit()) startWatchRelay({ useStore, useUI }).then(fn => { if (gone) fn(); else stopRelay = fn }).catch(() => {})
     // A session started on the watch starts here as the phone's Start does, with the watch's id
     // and start time, and no weigh-in question (the lifter is at the watch, not here).
     const unbind = bindWatchAppActions({

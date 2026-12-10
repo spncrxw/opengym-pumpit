@@ -8,6 +8,9 @@ import { syncGymInventory } from '../lib/gym-inventory.js'
 import { DEMO, DEMO_SEEDED } from '../lib/demo.js'
 import { rememberDefaultLang } from '../lib/default-lang.js'
 import { guestAllowed } from '../lib/guest.js'
+// Pump It: the session's actor and the messages to the framing portal (apps/training/pumpit/src/app).
+import { setPumpitSession, clearPumpitSession } from '@pumpit/session.js'
+import { notifyPushed } from '@pumpit/parent.js'
 import { stateJson } from '../lib/state-json.js'
 import { MOBILE, initReminderSync, nativeLoad, nativeSave, onAppActive, readJsonFile, syncReminder, writeAutoBackup, writeJsonFile } from '../lib/mobile.js'
 import { initHealthSync, syncHealth, readHealth } from '../lib/health-sync.js'
@@ -916,6 +919,7 @@ export const useStore = create((set, get) => {
       markOwed(false)
       toldTooLarge = false
       confirmed(S)
+      notifyPushed()   // Pump It: the portal refreshes its template list after a library save
       // Back from offline with changes that were waiting: say so once — the banner that promised
       // "syncs when you're back online" has just kept its word.
       if (offlineChanges) {
@@ -1132,6 +1136,7 @@ export const useStore = create((set, get) => {
   const clearLocalSession = () => {
     const hadMedia = keptHashes(get().S).size > 0
     get().setUser(null)
+    clearPumpitSession()   // Pump It
     localStorage.removeItem('gym_guest')
     forgetSync()
     releaseAdopt()   // the copy it was about is gone
@@ -2327,6 +2332,7 @@ export const useStore = create((set, get) => {
         if (cfg?.signed_in === false) throw Object.assign(new Error('not signed in'), { status: 401 })
         const me = await api('/api/me')
         if (!me.user?.id) throw Object.assign(new Error('no user'), { status: 200, code: 'bad-response' })
+        setPumpitSession(me)   // Pump It: who drives this session (staff banner, portal messages), before the user is set
         get().setUser(me.user, arrived ? { adopt: true } : undefined)
         if (arrived) {
           finishBoot()
@@ -2362,6 +2368,7 @@ export const useStore = create((set, get) => {
         // unless whoever is here chose to go on as a guest.
         if (e.status === 401 && e.code !== 'cf-access') {
           const kept = !!get().user || (!get().isGuest() && !!localStorage.getItem('gym_owner') && owes())
+          clearPumpitSession()   // Pump It
           get().setUser(null)
           if (kept) failed(e, { pending: owes() })
         }

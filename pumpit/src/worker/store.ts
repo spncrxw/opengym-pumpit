@@ -4,7 +4,7 @@ import type { SqlDatabase } from "./bindings.ts";
 import { isRecord, parseJson } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 
-/** D1 caps a row at 2 MB and a statement at 100 KB; 64 KB stays clear of both. */
+/** D1 caps a row at 2 MB; 64 KB of text (at most 192 KB of UTF-8) stays well clear of it. */
 const CHUNK = 64 * 1024;
 
 const MAX_SUBS_PER_USER = 20;
@@ -119,8 +119,20 @@ function subOf(row: SubRecord): PushSub {
   return { endpoint: row.endpoint, userId: row.user_id, p256dh: row.p256dh, auth: row.auth, deviceId: row.device_id };
 }
 
+/** Where the first piece of `text` ends: CHUNK units in, one earlier when that would split a surrogate pair. */
+function cutOf(text: string): number {
+  const last = text.charCodeAt(CHUNK - 1);
+
+  return last >= 0xd800 && last <= 0xdbff ? CHUNK - 1 : CHUNK;
+}
+
+/** The text in pieces of at most CHUNK code units, never cutting a surrogate pair (a lone half would be stored as U+FFFD). */
 export function chunksOf(text: string): string[] {
-  return Array.from({ length: Math.max(1, Math.ceil(text.length / CHUNK)) }, (_, index) => text.slice(index * CHUNK, (index + 1) * CHUNK));
+  if (text.length <= CHUNK) return [text];
+
+  const cut = cutOf(text);
+
+  return [text.slice(0, cut), ...chunksOf(text.slice(cut))];
 }
 
 export class Store {

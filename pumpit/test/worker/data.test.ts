@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { listAt, recordAt } from "../../src/worker/json.ts";
 import type { JsonObject } from "../../src/worker/json.ts";
-import { Store } from "../../src/worker/store.ts";
+import { Store, chunksOf } from "../../src/worker/store.ts";
 import { changedAreas, commitState } from "../../src/worker/sync.ts";
 import { MEMBER_HOST, STAFF_HOST, call, harness, jsonOf, signIn, staffToken } from "./fakes.ts";
 
@@ -247,4 +247,38 @@ test("commitState keeps the reset stamp moving forward and the write-id history 
   assert.equal(commit.rev, 5);
   assert.equal(listAt(commit.next, "_wids").length, 50);
   assert.equal(listAt(commit.next, "_wids").at(-1), "w4");
+});
+
+test("f2: chunksOf never cuts an emoji in half, and the pieces join back to the text", () => {
+  const chunk = 64 * 1024;
+
+  for (const offset of [0, 1]) {
+    // A surrogate pair straddling the first boundary, at each alignment.
+    const text = `${"a".repeat(chunk - 1 - offset)}😀${"b".repeat(chunk)}😀`;
+    const pieces = chunksOf(text);
+
+    assert.equal(pieces.join(""), text);
+    assert.ok(pieces.every((piece) => piece.length <= chunk));
+    assert.ok(pieces.every((piece) => piece.isWellFormed()));
+  }
+
+  assert.deepEqual(chunksOf(""), [""]);
+  assert.deepEqual(chunksOf("abc"), ["abc"]);
+});
+
+test("f2: a profile with emoji across the chunk boundary is read back unchanged", async () => {
+  // A run of emoji over the boundary, at both alignments: one of them puts the cut between a pair's halves.
+  for (const pad of [0, 1]) {
+    const h = harness();
+    const cookie = await signIn(h);
+    const note = `${"a".repeat(64 * 1024 - 60 + pad)}${"😀".repeat(100)} ok`;
+    const state = { workouts: [{ d: "2026-01-01", note }] };
+
+    assert.equal((await call(h, "PUT", "/api/data", cookie, { state })).status, 200);
+    assert.equal(h.db.count("state_chunks") > 1, true);
+
+    const stored = recordAt(await jsonOf(await call(h, "GET", "/api/data", cookie)), "state");
+
+    assert.deepEqual(stored["workouts"], state.workouts, `pad ${pad}`);
+  }
 });

@@ -43,11 +43,11 @@ test("one job per user and device; the alarm goes to the earliest", () => {
 
   assert.equal(book.nextDue(), 2000);
   assert.deepEqual(
-    book.takeDue(2500).map((taken) => taken.userId),
+    book.takeDue(2500, 100).map((taken) => taken.userId),
     ["u1"],
   );
   assert.equal(book.nextDue(), 5000);
-  assert.deepEqual(book.takeDue(2500), []);
+  assert.deepEqual(book.takeDue(2500, 100), []);
 });
 
 test("cancel: one device, or every job of an older client that sends none", () => {
@@ -58,7 +58,7 @@ test("cancel: one device, or every job of an older client that sends none", () =
   book.cancel("u1", "d1");
 
   assert.deepEqual(
-    book.takeDue(5000).map((taken) => taken.deviceId),
+    book.takeDue(5000, 100).map((taken) => taken.deviceId),
     ["d2"],
   );
 
@@ -74,5 +74,5 @@ test("a user keeps at most eight pending timers", () => {
 
   for (let index = 0; index < 12; index += 1) book.schedule(job("u1", `device-${index}`, 1000 + index));
 
-  assert.equal(book.takeDue(10_000).length, 8);
+  assert.equal(book.takeDue(10_000, 100).length, 8);
 });

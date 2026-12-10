@@ -55,7 +55,20 @@ export function pushKeyError(key: string): string | null {
   return /^[A-Za-z0-9_=-]{8,200}$/.test(key) ? null : "invalid subscription";
 }
 
-async function sendOne(vapid: VapidKeys, sub: PushSub, body: string): Promise<string | null> {
+/** How one subscription fared: delivered, gone for good (its endpoint is dropped), refused outright, or worth another try. */
+type Delivery = { readonly kind: "delivered" | "refused" | "transient" } | { readonly kind: "gone"; readonly endpoint: string };
+
+function deliveryOf(status: number, endpoint: string): Delivery {
+  // 404/410: the subscription is gone. 403: it was made against a key this Worker no longer has.
+  if (status === 404 || status === 410 || status === 403) return { kind: "gone", endpoint };
+
+  if (status >= 200 && status < 300) return { kind: "delivered" };
+
+  // The push service is busy or down (429, 5xx): the same send may work a little later.
+  return { kind: status === 429 || status >= 500 ? "transient" : "refused" };
+}
+
+async function sendOne(vapid: VapidKeys, sub: PushSub, body: string): Promise<Delivery> {
   const details = webpush.generateRequestDetails({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, body, {
     vapidDetails: { subject: vapid.subject, publicKey: vapid.publicKey, privateKey: vapid.privateKey },
     contentEncoding: "aes128gcm",
@@ -65,26 +78,32 @@ async function sendOne(vapid: VapidKeys, sub: PushSub, body: string): Promise<st
 
   const answer = await fetch(details.endpoint, { method: details.method, headers: details.headers, body: details.body });
 
-  // 404/410: the subscription is gone. 403: it was made against a key this Worker no longer has.
-  return answer.status === 404 || answer.status === 410 || answer.status === 403 ? sub.endpoint : null;
+  return deliveryOf(answer.status, sub.endpoint);
 }
 
+/** What a send came to: "failed" only when every attempt hit a transient error, so sending again cannot repeat a delivery. */
+export type PushOutcome = "sent" | "nothing" | "failed";
+
 /** Sends `payload` to the user's subscriptions (only `deviceId`'s, and those with none, when given). */
-export async function sendPush(store: Store, vapid: VapidKeys | null, target: { readonly userId: string; readonly deviceId: string | null }, payload: PushPayload): Promise<void> {
-  if (vapid === null) return;
+export async function sendPush(store: Store, vapid: VapidKeys | null, target: { readonly userId: string; readonly deviceId: string | null }, payload: PushPayload): Promise<PushOutcome> {
+  if (vapid === null) return "nothing";
 
   const subs = (await store.subsOf(target.userId)).filter((sub) => target.deviceId === null || sub.deviceId === null || sub.deviceId === target.deviceId);
   const body = JSON.stringify(payload);
 
-  const gone = await Promise.all(
+  const results = await Promise.all(
     subs.map((sub) =>
-      sendOne(vapid, sub, body).catch((error: Error) => {
+      sendOne(vapid, sub, body).catch((error: Error): Delivery => {
         console.error("push send failed", target.userId, error.message);
 
-        return null;
+        return { kind: "transient" };
       }),
     ),
   );
 
-  await store.dropSubs(gone.filter((endpoint): endpoint is string => endpoint !== null));
+  await store.dropSubs(results.flatMap((result) => (result.kind === "gone" ? [result.endpoint] : [])));
+
+  if (results.some((result) => result.kind === "delivered")) return "sent";
+
+  return results.some((result) => result.kind === "transient") ? "failed" : "nothing";
 }

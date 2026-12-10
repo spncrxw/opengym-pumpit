@@ -227,11 +227,17 @@ export class ReminderBook {
     this.#sql.exec("CREATE INDEX IF NOT EXISTS reminders_due ON reminders(due)");
   }
 
-  /** Replaces a Member's reminders with `plans`, keeping what was already sent or settled today. */
+  /**
+   * Replaces a Member's reminders with `plans`, keeping what was already sent or settled for its
+   * period. A reminder switched off keeps its `done` (inert, never due), so switching it back on the
+   * same day cannot send it twice; one that never fired is deleted.
+   */
   plan(userId: string, plans: ReadonlyArray<ReminderPlan>, nowMs: number): void {
     const kinds = plans.map((plan) => plan.kind);
+    const others = `user_id = ? AND kind NOT IN (${kinds.map(() => "?").join(", ") || "''"})`;
 
-    this.#sql.exec(`DELETE FROM reminders WHERE user_id = ? AND kind NOT IN (${kinds.map(() => "?").join(", ") || "''"})`, userId, ...kinds);
+    this.#sql.exec(`DELETE FROM reminders WHERE ${others} AND done IS NULL`, userId, ...kinds);
+    this.#sql.exec(`UPDATE reminders SET due = NULL WHERE ${others}`, userId, ...kinds);
 
     for (const plan of plans) {
       const [row] = this.#sql.exec("SELECT done FROM reminders WHERE user_id = ? AND kind = ?", userId, plan.kind).toArray();
@@ -250,10 +256,10 @@ export class ReminderBook {
     }
   }
 
-  /** Every reminder due by `nowMs`. They stay booked until `settle` or `retry` moves them on. */
-  due(nowMs: number): DueReminder[] {
+  /** The `limit` earliest reminders due by `nowMs`. They stay booked until `settle`, `retry` or `park` moves them on. */
+  due(nowMs: number, limit: number): DueReminder[] {
     return this.#sql
-      .exec("SELECT * FROM reminders WHERE due IS NOT NULL AND due <= ? ORDER BY due", nowMs)
+      .exec("SELECT * FROM reminders WHERE due IS NOT NULL AND due <= ? ORDER BY due LIMIT ?", nowMs, limit)
       .toArray()
       .flatMap((row) => {
         const kind = String(row["kind"]);
@@ -282,6 +288,11 @@ export class ReminderBook {
     this.#sql.exec("UPDATE reminders SET due = ? WHERE user_id = ? AND kind = ?", atMs, reminder.userId, reminder.plan.kind);
   }
 
+  /** Not due until the Member's settings or subscriptions change (`plan` sets it again): nothing to fire now, and not sent. */
+  park(reminder: DueReminder): void {
+    this.#sql.exec("UPDATE reminders SET due = NULL WHERE user_id = ? AND kind = ?", reminder.userId, reminder.plan.kind);
+  }
+
   /** The earliest due reminder, or null. */
   nextDue(): number | null {
     const [row] = this.#sql.exec("SELECT MIN(due) AS due FROM reminders").toArray();
@@ -300,38 +311,47 @@ export interface FireDeps {
   readonly nowMs: number;
 }
 
+/** How long a reminder waits after a transient failure. Its own window ends the retries: outside it, `decide` settles. */
+export const RETRY_BACKOFF_MS = 2 * MINUTE_MS;
+
 async function fireOnce(deps: FireDeps, reminder: DueReminder, local: LocalTime, period: string): Promise<void> {
   const user = await deps.store.userById(reminder.userId);
-  // No push subscription, no reminder: nothing else is read (upstream's tick skips them the same way).
-  const subscribed = user !== null && (await deps.store.subsOf(user.id)).length > 0;
-  const state = subscribed ? ((await deps.store.readDocument(reminder.userId))?.state ?? null) : null;
 
-  if (user === null || state === null) return deps.book.settle(reminder, period, deps.nowMs);
+  // A Member who is gone has nothing to remind.
+  if (user === null) return deps.book.park(reminder);
+
+  // No push subscription, no reminder: nothing else is read (upstream's tick skips them the same way).
+  // Not settled: a subscription made later in the window re-plans it (api.ts subscribe, R215).
+  if ((await deps.store.subsOf(user.id)).length === 0) return deps.book.park(reminder);
+
+  const state = (await deps.store.readDocument(user.id))?.state ?? null;
+
+  if (state === null) return deps.book.settle(reminder, period, deps.nowMs);
 
   const decision = decide(reminder.plan, state, local, { nowMs: deps.nowMs, lastWriteMs: user.wrote });
 
   if ("retryAt" in decision) return deps.book.retry(reminder, decision.retryAt);
 
-  // Booked as done before the send, as upstream marks the date first: never sent twice.
-  deps.book.settle(reminder, period, deps.nowMs);
+  if ("send" in decision && (await sendPush(deps.store, deps.vapid, { userId: user.id, deviceId: null }, decision.send)) === "failed") {
+    return deps.book.retry(reminder, deps.nowMs + RETRY_BACKOFF_MS);
+  }
 
-  if ("send" in decision) await sendPush(deps.store, deps.vapid, { userId: user.id, deviceId: null }, decision.send);
+  // Booked as done only now that the decision is made and any send went out (or had nowhere to go).
+  deps.book.settle(reminder, period, deps.nowMs);
 }
 
 /** One reminder come due: upstream's rules on the Member's profile, then booked for its next period. */
 export async function fireReminder(deps: FireDeps, reminder: DueReminder): Promise<void> {
   const local = localTime(deps.nowMs, reminder.plan.tz);
 
-  // A zone that no longer exists: the row stays, inert, until the Member's settings change.
-  if (local === null) return deps.book.retry(reminder, Number.MAX_SAFE_INTEGER);
-
-  const period = periodOf(reminder.plan.kind, local);
+  // A zone that no longer exists: the row is parked until the Member's settings change.
+  if (local === null) return deps.book.park(reminder);
 
   try {
-    await fireOnce(deps, reminder, local, period);
+    await fireOnce(deps, reminder, local, periodOf(reminder.plan.kind, local));
   } catch (error) {
-    // One Member's unreadable profile is one Member's problem: logged, and settled for the period.
-    console.error("reminder failed", reminder.userId, reminder.plan.kind, error);
-    deps.book.settle(reminder, period, deps.nowMs);
+    // A D1 or push hiccup is not the Member's reminder done: it stays owed, tried again shortly.
+    console.error("reminder failed, retrying", reminder.userId, reminder.plan.kind, error);
+    deps.book.retry(reminder, deps.nowMs + RETRY_BACKOFF_MS);
   }
 }

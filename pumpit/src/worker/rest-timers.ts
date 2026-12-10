@@ -59,11 +59,11 @@ export class RestTimerBook {
     else this.#sql.exec("DELETE FROM jobs WHERE key = ?", keyOf(userId, deviceId));
   }
 
-  /** Removes and returns every job due by `nowMs`. */
-  takeDue(nowMs: number): RestJob[] {
-    const rows = this.#sql.exec("SELECT * FROM jobs WHERE due <= ? ORDER BY due", nowMs).toArray();
+  /** Removes and returns the `limit` earliest jobs due by `nowMs`; any others stay due. */
+  takeDue(nowMs: number, limit: number): RestJob[] {
+    const rows = this.#sql.exec("SELECT * FROM jobs WHERE due <= ? ORDER BY due LIMIT ?", nowMs, limit).toArray();
 
-    this.#sql.exec("DELETE FROM jobs WHERE due <= ?", nowMs);
+    this.#sql.exec(`DELETE FROM jobs WHERE key IN (${rows.map(() => "?").join(", ") || "''"})`, ...rows.map((row) => String(row["key"])));
 
     return rows.map((row) => ({
       userId: String(row["user_id"]),

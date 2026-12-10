@@ -4,13 +4,16 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
+import { createECDH, randomBytes } from "node:crypto";
 import { test } from "node:test";
 
+import { ALARM_BATCH, ALARM_CONCURRENCY, runAlarm } from "../../src/worker/alarm.ts";
 import { instantAt, localTime } from "../../src/worker/clock.ts";
 import type { LocalTime } from "../../src/worker/clock.ts";
 import type { JsonObject } from "../../src/worker/json.ts";
-import { ReminderBook, decide, fireReminder, nextDue, remindersOf } from "../../src/worker/reminders.ts";
+import { RETRY_BACKOFF_MS, ReminderBook, decide, fireReminder, nextDue, remindersOf } from "../../src/worker/reminders.ts";
 import type { ReminderPlan } from "../../src/worker/reminders.ts";
+import { RestTimerBook } from "../../src/worker/rest-timers.ts";
 import type { JobSql } from "../../src/worker/rest-timers.ts";
 import { Store } from "../../src/worker/store.ts";
 import { call, harness, signIn } from "./fakes.ts";
@@ -133,7 +136,7 @@ test("the book: one row per Member and kind, the earliest due for the alarm, don
 
   assert.equal(book.nextDue(), at(WEDNESDAY, "07:00"));
 
-  const [due] = book.due(at(WEDNESDAY, "07:00"));
+  const [due] = book.due(at(WEDNESDAY, "07:00"), 100);
 
   assert.equal(due?.plan.kind, "day");
 
@@ -142,7 +145,7 @@ test("the book: one row per Member and kind, the earliest due for the alarm, don
   book.settle(due, WEDNESDAY, at(WEDNESDAY, "07:00"));
   book.plan("u1", plans, at(WEDNESDAY, "07:05"));
 
-  assert.deepEqual(book.due(at(WEDNESDAY, "07:10")), []);
+  assert.deepEqual(book.due(at(WEDNESDAY, "07:10"), 100), []);
 
   book.plan("u1", [], nowMs);
 
@@ -163,7 +166,7 @@ test("fireReminder: no push subscription, nothing read and the day settled; with
 
   book.plan(userId, remindersOf(profile()), at(WEDNESDAY, "06:00"));
 
-  const [due] = book.due(nowMs);
+  const [due] = book.due(nowMs, 100);
 
   assert.ok(due !== undefined);
   await fireReminder({ store, vapid: null, book, nowMs }, due);
@@ -188,4 +191,236 @@ test("a save tells the scheduler only when the reminder settings changed", async
     plans()[1]?.plans?.map((entry) => entry.kind),
     ["day", "wrapped"],
   );
+});
+
+/* ---------- F7: a reminder is not settled for want of a subscription, nor lost by switching it off ---------- */
+
+test("f7: a reminder switched off and on again the same day is not sent twice", () => {
+  const db = new DatabaseSync(":memory:");
+  const book = new ReminderBook(sqlOf(db));
+  const plans = remindersOf(profile());
+
+  book.plan("u1", plans, at(WEDNESDAY, "06:00"));
+
+  const [due] = book.due(at(WEDNESDAY, "07:00"), 100);
+
+  assert.ok(due !== undefined);
+  book.settle(due, WEDNESDAY, at(WEDNESDAY, "07:00"));
+  // Off (a settled row is kept, inert), then on again.
+  book.plan("u1", [], at(WEDNESDAY, "07:02"));
+
+  assert.equal(book.nextDue(), null);
+
+  book.plan("u1", plans, at(WEDNESDAY, "07:05"));
+
+  assert.deepEqual(book.due(at(WEDNESDAY, "07:06"), 100), []);
+  // The next day it is due again.
+  assert.equal(db.prepare("SELECT due FROM reminders WHERE kind = 'day'").get()?.["due"], at("2026-07-16", "07:00"));
+});
+
+/** A browser's own push subscription keys. */
+function subscriptionKeys() {
+  const ecdh = createECDH("prime256v1");
+
+  ecdh.generateKeys();
+
+  return { p256dh: ecdh.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") };
+}
+
+async function subscribed(h: ReturnType<typeof harness>, cookie: string): Promise<void> {
+  const answer = await call(h, "POST", "/api/push/subscribe", cookie, { subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: subscriptionKeys() } });
+
+  assert.equal(answer.status, 200);
+}
+
+test("f7: no subscription parks the reminder undone; subscribing re-plans it, due at once while its window is open", async () => {
+  const h = harness();
+  const cookie = await signIn(h);
+
+  await call(h, "PUT", "/api/data", cookie, { state: profile() });
+
+  const store = new Store(h.env.DB);
+  const db = new DatabaseSync(":memory:");
+  const book = new ReminderBook(sqlOf(db));
+  const [user] = h.db.rows("SELECT id FROM users");
+  const userId = String(user?.["id"]);
+  const nowMs = at(WEDNESDAY, "07:01");
+
+  book.plan(userId, remindersOf(profile()), at(WEDNESDAY, "06:00"));
+
+  const [due] = book.due(nowMs, 100);
+
+  assert.ok(due !== undefined && due.plan.kind === "day");
+  await fireReminder({ store, vapid: null, book, nowMs }, due);
+
+  const row = db.prepare("SELECT due, done FROM reminders WHERE kind = 'day'").get();
+
+  assert.equal(row?.["due"], null);
+  assert.equal(row?.["done"], null);
+
+  // The Member turns push on: the Worker tells the scheduler again (here, the fake one records it).
+  const before = h.restCalls.filter((entry) => entry.kind === "plan").length;
+
+  await subscribed(h, cookie);
+
+  const plans = h.restCalls.filter((entry) => entry.kind === "plan");
+
+  assert.equal(plans.length, before + 1);
+  assert.deepEqual(
+    plans.at(-1)?.plans?.map((entry) => entry.kind),
+    ["day", "nudge", "wrapped"],
+  );
+
+  // And the real book, planned again at 07:02, has it due now.
+  book.plan(userId, plans.at(-1)?.plans ?? [], at(WEDNESDAY, "07:02"));
+
+  assert.equal(book.due(at(WEDNESDAY, "07:02"), 100)[0]?.plan.kind, "day");
+});
+
+/* ---------- F3: a failure is retried, never settled; one alarm does a bounded batch ---------- */
+
+class BrokenStore extends Store {
+  override async userById(): Promise<never> {
+    throw new Error("D1 is busy");
+  }
+}
+
+test("f3: a transient error leaves the reminder owed and retried after the backoff", async () => {
+  const h = harness();
+  const db = new DatabaseSync(":memory:");
+  const book = new ReminderBook(sqlOf(db));
+  const nowMs = at(WEDNESDAY, "07:01");
+  const quiet = console.error;
+
+  book.plan("u1", remindersOf(profile()), at(WEDNESDAY, "06:00"));
+
+  const [due] = book.due(nowMs, 100);
+
+  assert.ok(due !== undefined);
+  console.error = () => undefined;
+
+  try {
+    await fireReminder({ store: new BrokenStore(h.env.DB), vapid: null, book, nowMs }, due);
+  } finally {
+    console.error = quiet;
+  }
+
+  const row = db.prepare("SELECT due, done FROM reminders WHERE kind = 'day'").get();
+
+  assert.equal(row?.["done"], null);
+  assert.equal(row?.["due"], nowMs + RETRY_BACKOFF_MS);
+});
+
+test("f3: a push service that is down is retried; one delivery settles the day", async () => {
+  const h = harness();
+  const cookie = await signIn(h);
+
+  await call(h, "PUT", "/api/data", cookie, { state: profile() });
+  await subscribed(h, cookie);
+
+  const ecdh = createECDH("prime256v1");
+
+  ecdh.generateKeys();
+
+  const vapid = { subject: "mailto:ops@example.com", publicKey: ecdh.getPublicKey().toString("base64url"), privateKey: ecdh.getPrivateKey().toString("base64url") };
+  const db = new DatabaseSync(":memory:");
+  const book = new ReminderBook(sqlOf(db));
+  const store = new Store(h.env.DB);
+  const [user] = h.db.rows("SELECT id FROM users");
+  const userId = String(user?.["id"]);
+  const nowMs = at(WEDNESDAY, "07:01");
+  const realFetch = globalThis.fetch;
+  const status = { value: 503 };
+  const sent: string[] = [];
+
+  globalThis.fetch = async (input) => {
+    sent.push(String(input instanceof Request ? input.url : input));
+
+    return new Response(null, { status: status.value });
+  };
+
+  try {
+    book.plan(userId, remindersOf(profile()), at(WEDNESDAY, "06:00"));
+
+    const [due] = book.due(nowMs, 100);
+
+    assert.ok(due !== undefined && due.plan.kind === "day");
+    await fireReminder({ store, vapid, book, nowMs }, due);
+
+    const afterFailure = db.prepare("SELECT due, done FROM reminders WHERE kind = 'day'").get();
+
+    assert.equal(afterFailure?.["done"], null);
+    assert.equal(afterFailure?.["due"], nowMs + RETRY_BACKOFF_MS);
+
+    status.value = 201;
+    await fireReminder({ store, vapid, book, nowMs: nowMs + RETRY_BACKOFF_MS }, due);
+
+    const afterSend = db.prepare("SELECT due, done FROM reminders WHERE kind = 'day'").get();
+
+    assert.equal(afterSend?.["done"], WEDNESDAY);
+    assert.equal(afterSend?.["due"], at("2026-07-16", "07:00"));
+    assert.deepEqual(sent, ["https://fcm.googleapis.com/fcm/send/abc", "https://fcm.googleapis.com/fcm/send/abc"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+class CountingStore extends Store {
+  running = 0;
+  peak = 0;
+  seen = 0;
+
+  override async userById(): Promise<null> {
+    this.running += 1;
+    this.seen += 1;
+    this.peak = Math.max(this.peak, this.running);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    this.running -= 1;
+
+    return null;
+  }
+}
+
+test("f3: one alarm takes a bounded batch, a few at a time, and leaves the rest due for the next", async () => {
+  const h = harness();
+  const reminders = new ReminderBook(sqlOf(new DatabaseSync(":memory:")));
+  const rests = new RestTimerBook(sqlOf(new DatabaseSync(":memory:")));
+  const store = new CountingStore(h.env.DB);
+  const total = ALARM_BATCH * 2 + 7;
+  const nowMs = at(WEDNESDAY, "07:01");
+
+  for (let index = 0; index < total; index += 1) reminders.plan(`u${index}`, remindersOf(profile()).slice(0, 1), at(WEDNESDAY, "06:00"));
+
+  const ran = async (): Promise<number> => {
+    store.seen = 0;
+    await runAlarm({ rests, reminders, store, vapid: null, nowMs });
+
+    return store.seen;
+  };
+
+  assert.equal(await ran(), ALARM_BATCH);
+  assert.ok(store.peak <= ALARM_CONCURRENCY, `${store.peak} at once`);
+  // What is left is still due, so the scheduler's re-arm wakes it straight away.
+  assert.equal(reminders.due(nowMs, 1000).length, total - ALARM_BATCH);
+  assert.ok((reminders.nextDue() ?? Infinity) <= nowMs);
+  assert.equal(await ran(), ALARM_BATCH);
+  assert.equal(await ran(), 7);
+  assert.equal(reminders.due(nowMs, 1000).length, 0);
+});
+
+test("f3: rest alerts are taken, then reminders fill the rest of the batch", async () => {
+  const h = harness();
+  const reminders = new ReminderBook(sqlOf(new DatabaseSync(":memory:")));
+  const rests = new RestTimerBook(sqlOf(new DatabaseSync(":memory:")));
+  const store = new CountingStore(h.env.DB);
+  const nowMs = at(WEDNESDAY, "07:01");
+
+  for (let index = 0; index < 10; index += 1) rests.schedule({ userId: `r${index}`, deviceId: null, due: nowMs - 1000, lang: "en", next: null });
+
+  for (let index = 0; index < ALARM_BATCH; index += 1) reminders.plan(`u${index}`, remindersOf(profile()).slice(0, 1), at(WEDNESDAY, "06:00"));
+
+  await runAlarm({ rests, reminders, store, vapid: null, nowMs });
+
+  assert.equal(rests.nextDue(), null);
+  assert.equal(store.seen, ALARM_BATCH - 10);
 });

@@ -17,6 +17,7 @@ import type { Session } from "./session.ts";
 import { Store } from "./store.ts";
 import type { AuditEntry, Plan, UserRow } from "./store.ts";
 import { remindersOf } from "./reminders.ts";
+import type { ReminderPlan } from "./reminders.ts";
 import { changedAreas, checkPutState, commitState, forClient, isConflict, langOf } from "./sync.ts";
 import { buildTemplates, isPlanId, publicPlan, routineIdsOf, validatePlan } from "./templates.ts";
 
@@ -193,6 +194,18 @@ const getRev: Handler = async (context) => {
 /** The one push scheduler Durable Object: rest timers and reminders. */
 const scheduler = (env: TrainingEnv): PushSchedulerStub => env.SCHEDULER.get(env.SCHEDULER.idFromName("push-scheduler"));
 
+/** Tells the scheduler `plans`; a failure is logged and leaves users.remind as it was, so the next save tries again. */
+async function tellScheduler(context: ApiContext, user: UserRow, plans: ReminderPlan[]): Promise<void> {
+  try {
+    await scheduler(context.env).plan(user.id, plans);
+    await context.store.setRemind(user.id, JSON.stringify(plans));
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+
+    console.error("reminder planning failed", user.id, error.message);
+  }
+}
+
 /**
  * Tells the scheduler a Member's reminders, when their reminder settings are not what it was last
  * told (users.remind): most saves leave them alone and cost it nothing. A failure leaves the save
@@ -200,18 +213,18 @@ const scheduler = (env: TrainingEnv): PushSchedulerStub => env.SCHEDULER.get(env
  */
 async function replan(context: ApiContext, user: UserRow, state: JsonObject): Promise<void> {
   const plans = remindersOf(state);
-  const remind = JSON.stringify(plans);
 
-  if (remind === user.remind) return;
+  if (JSON.stringify(plans) !== user.remind) await tellScheduler(context, user, plans);
+}
 
-  try {
-    await scheduler(context.env).plan(user.id, plans);
-    await context.store.setRemind(user.id, remind);
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
+/**
+ * A new push subscription: reminders that found the Member with none were parked, not settled, so
+ * they are planned again (a window still open is due now), whatever users.remind says.
+ */
+async function replanAfterSubscribe(context: ApiContext, user: UserRow): Promise<void> {
+  const state = (await context.store.readDocument(user.id))?.state ?? null;
 
-    console.error("reminder planning failed", user.id, error.message);
-  }
+  if (state !== null) await tellScheduler(context, user, remindersOf(state));
 }
 
 function staffAudit(actor: Actor, areas: ReadonlyArray<string>, nowMs: number, path: string): AuditEntry[] {
@@ -314,6 +327,7 @@ const subscribe: Handler = async (context) => {
   const deviceId = deviceIdOf(isText(read.body["deviceId"]) ? read.body["deviceId"] : null);
 
   await context.store.putSub({ endpoint, userId: who.user.id, p256dh, auth, deviceId }, context.nowMs);
+  await replanAfterSubscribe(context, who.user);
 
   return json(200, { ok: true });
 };

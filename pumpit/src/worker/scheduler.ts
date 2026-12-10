@@ -2,18 +2,17 @@
 // timers (rest-timers.ts) and every Member's server-sent reminders (reminders.ts) in its SQLite, and a
 // single alarm at the earliest due time across all of them. Nothing runs on a timer otherwise: no
 // cron, no per-user object. Loaded only by entry.ts: `cloudflare:workers` is not loadable under
-// node:test, so the logic it drives lives in those two modules and in fireReminder (reminders.ts).
+// node:test, so the logic it drives lives in those two modules and in alarm.ts.
 
 import { DurableObject } from "cloudflare:workers";
 import { settingsOf } from "./env.ts";
 import type { TrainingEnv } from "./env.ts";
-import { sendPush } from "./push.ts";
-import { ReminderBook, fireReminder } from "./reminders.ts";
+import { runAlarm } from "./alarm.ts";
+import { ReminderBook } from "./reminders.ts";
 import type { ReminderPlan } from "./reminders.ts";
 import { RestTimerBook } from "./rest-timers.ts";
 import type { RestJob } from "./rest-timers.ts";
 import { Store } from "./store.ts";
-import { restTimerPush } from "./upstream.ts";
 
 export class PushScheduler extends DurableObject<TrainingEnv> {
   readonly #rests: RestTimerBook;
@@ -42,18 +41,7 @@ export class PushScheduler extends DurableObject<TrainingEnv> {
   }
 
   override async alarm(): Promise<void> {
-    const nowMs = Date.now();
-    // Taken before sending: an alarm that throws is retried, and a rest alert is worthless by then.
-    const rests = this.#rests.takeDue(nowMs);
-    const reminders = this.#reminders.due(nowMs);
-    const vapid = settingsOf(this.env).vapid;
-    const store = new Store(this.env.DB);
-    const send = { store, vapid, book: this.#reminders, nowMs };
-
-    await Promise.all([
-      ...rests.map((job) => sendPush(store, vapid, { userId: job.userId, deviceId: job.deviceId }, restTimerPush(job.lang, job.next))),
-      ...reminders.map((reminder) => fireReminder(send, reminder)),
-    ]);
+    await runAlarm({ rests: this.#rests, reminders: this.#reminders, store: new Store(this.env.DB), vapid: settingsOf(this.env).vapid, nowMs: Date.now() });
     await this.#rearm();
   }
 

@@ -17,6 +17,10 @@ import {
   encodeActor,
   decodeActor,
   changedAreas,
+  LIBRARY_ID,
+  isPlanId,
+  validatePlan,
+  buildTemplates,
   withSecurityHeaders,
   signedOutPage
 } from './pumpit.js'
@@ -236,7 +240,60 @@ const routes = {
   'GET /api/me': async (req, res, c) => {
     const user = await readSession(c, req)
     if (!user) return json(res, 200, { user: null })
-    json(res, 200, { user: { id: user.id, name: user.name, admin: false }, actor: user.actor })
+    // profile/memberId tell the app which Training it is showing (the Template library or one
+    // Member's), for the postMessage protocol with the portal.
+    const library = user.pumpitMemberId === LIBRARY_ID
+    json(res, 200, {
+      user: { id: user.id, name: user.name, admin: false },
+      actor: user.actor,
+      profile: library ? 'library' : 'member',
+      ...(library || !user.pumpitMemberId ? {} : { memberId: user.pumpitMemberId })
+    })
+  },
+
+  // Template library: routine templates are the library profile's saved routines, read the way
+  // /api/data reads any user's state. Any staff session may read; member sessions are refused.
+  'GET /api/pumpit/templates': async (req, res, c) => {
+    const user = await readSession(c, req)
+    if (!user) return json(res, 401, { error: 'not signed in' })
+    if (user.actor.kind !== 'staff') return json(res, 403, { error: 'staff only' })
+    const lib = await c.store.getUserByMember(LIBRARY_ID)
+    const state = lib ? await c.store.readState(lib.id) : null
+    json(res, 200, buildTemplates(state, await c.store.listPlans()))
+  },
+
+  'POST /api/pumpit/templates/plans': async (req, res, c) => {
+    const user = await libraryWriter(c, req, res)
+    if (!user) return
+    const v = await checkedPlan(c, user, readBody(req), false, res)
+    if (!v) return
+    const plan = { id: 'P-' + randB64(9), ...v }
+    await planAudit(c, req, user, 'POST', '/api/pumpit/templates/plans')
+    await c.store.insertPlan(plan)
+    json(res, 200, { plan: publicPlan(plan) })
+  },
+
+  'PUT /api/pumpit/templates/plans/:id': async (req, res, c) => {
+    const user = await libraryWriter(c, req, res)
+    if (!user) return
+    const cur = isPlanId(req.params.id) && (await c.store.getPlan(req.params.id))
+    if (!cur) return json(res, 404, { error: 'not found' })
+    const v = await checkedPlan(c, user, readBody(req), true, res)
+    if (!v) return
+    const plan = { ...cur, ...v }
+    await planAudit(c, req, user, 'PUT', '/api/pumpit/templates/plans/' + cur.id)
+    await c.store.updatePlan(plan)
+    json(res, 200, { plan: publicPlan(plan) })
+  },
+
+  'DELETE /api/pumpit/templates/plans/:id': async (req, res, c) => {
+    const user = await libraryWriter(c, req, res)
+    if (!user) return
+    if (!isPlanId(req.params.id) || !(await c.store.getPlan(req.params.id)))
+      return json(res, 404, { error: 'not found' })
+    await planAudit(c, req, user, 'DELETE', '/api/pumpit/templates/plans/' + req.params.id)
+    await c.store.deletePlan(req.params.id)
+    json(res, 200, { ok: true })
   },
 
   // What Pump It staff changed in this profile. Newest first; the member's own sessions and
@@ -369,6 +426,45 @@ const routes = {
   }
 }
 
+/* ---------- template plan writes ---------- */
+
+const publicPlan = p => ({ id: p.id, name: p.name, note: p.note || '', week: p.week })
+
+// The signed-in staff user of a library session, or null after answering 401/403.
+async function libraryWriter(c, req, res) {
+  const user = await readSession(c, req)
+  if (!user) return void json(res, 401, { error: 'not signed in' })
+  if (user.actor.kind !== 'staff' || user.pumpitMemberId !== LIBRARY_ID)
+    return void json(res, 403, { error: 'only in the Template library' })
+  return user
+}
+
+// Parsed plan fields (week ids checked against the library's current routines), or null after 400.
+async function checkedPlan(c, user, body, partial, res) {
+  const state = await c.store.readState(user.id)
+  const ids = new Set((state?.routines || []).map(r => r?.id))
+  const v = validatePlan(body, ids, { partial })
+  if (!v.ok) return void json(res, 400, { error: v.error })
+  return v.plan
+}
+
+// Audited BEFORE the write and awaited, like PUT /api/data: no record, no change.
+async function planAudit(c, req, user, method, path) {
+  await c.store.staffAudit({
+    ts: Date.now(),
+    userId: user.id,
+    staffId: user.actor.id,
+    staffName: user.actor.name,
+    area: 'Weekly plan templates',
+    method,
+    path
+  })
+  audit(c, req, 'staff.write', {
+    user,
+    msg: `${user.actor.id} (${user.actor.name}): Weekly plan templates`
+  })
+}
+
 const restTimer = (c, userId) => c.env.REST_TIMER.get(c.env.REST_TIMER.idFromName(userId))
 
 /* ---------- node:http shim ---------- */
@@ -438,12 +534,20 @@ async function handle(request, env, ctx, cfg, path) {
   if (request.method === 'OPTIONS') return notFound()
 
   const key = request.method + ' ' + path
-  const handler = routes[key]
+  let handler = routes[key]
+  let params = {}
+  if (!handler) {
+    const m = /^\/api\/pumpit\/templates\/plans\/([^/]+)$/.exec(path)
+    if (m) {
+      handler = routes[request.method + ' /api/pumpit/templates/plans/:id']
+      params = { id: m[1] }
+    }
+  }
   if (!handler) return notFound()
 
   const headers = {}
   for (const [k, v] of request.headers) headers[k.toLowerCase()] = v
-  const req = { method: request.method, url: path + url.search, headers, _body: {} }
+  const req = { method: request.method, url: path + url.search, headers, params, _body: {} }
 
   const c = { env, ctx, cfg, store: new Store(env.DB) }
 

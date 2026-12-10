@@ -12,6 +12,7 @@ import {
   syncReminder,
   writeAutoBackup
 } from '../lib/mobile.js'
+import { notifyLibraryChanged } from '../lib/pumpit-parent.js'
 import { loadRemote, chooseLocal, forgetRemote, connect } from '../lib/remote.js'
 
 const KEY = 'gym_state_v1'
@@ -133,7 +134,7 @@ export const useStore = create((set, get) => {
   // Everything a sign-out leaves behind on this device, whichever way it was triggered.
   const clearLocalSession = () => {
     get().setUser(null)
-    set({ actor: null })
+    set({ actor: null, profile: null, memberId: null })
     localStorage.removeItem('gym_guest')
     localStorage.removeItem('gym_dirty')
     localStorage.removeItem(KEY)
@@ -157,6 +158,9 @@ export const useStore = create((set, get) => {
     // Pump It: who is driving this session — { kind: 'member' } or { kind: 'staff', id, name } —
     // from /api/me. Drives the staff banner and hides the member-only settings.
     actor: null,
+    // 'member' | 'library' (the shared Template library), and the Member ID for 'member'.
+    profile: null,
+    memberId: null,
     needsMobileOnboarding: false, // mobile build only — set true by boot() on a genuine first launch
 
     // Mutate a draft of S via producer fn, then persist + schedule sync.
@@ -208,13 +212,16 @@ export const useStore = create((set, get) => {
     },
 
     async pushState() {
-      if (!get().user) return
+      if (!get().user) return false
       clearTimeout(pushTm)
       try {
         await api('/api/data', { method: 'PUT', body: JSON.stringify({ state: get().S }) })
         localStorage.removeItem('gym_dirty')
+        notifyLibraryChanged(get().profile)
+        return true
       } catch (e) {
         localStorage.setItem('gym_dirty', '1')
+        return false
       }
     },
     async pullState() {
@@ -361,7 +368,11 @@ export const useStore = create((set, get) => {
           persist(clone(DEF), false)
         }
         get().setUser(me.user)
-        set({ actor: me.actor || null })
+        set({
+          actor: me.actor || null,
+          profile: me.user ? me.profile || 'member' : null,
+          memberId: me.memberId || null
+        })
         await get().pullState()
         // Re-stamp the reminder's timezone on every load — keeps it correct if you're travelling,
         // without needing to revisit Settings.

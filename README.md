@@ -35,6 +35,16 @@ staff* (`GET /opengym/api/pumpit/staff-changes`). The session cookie is
 `Path=/opengym; Secure; HttpOnly; SameSite=Lax`, and every response carries a
 `Content-Security-Policy` (with `frame-ancestors 'self'`) and `X-Robots-Tag: noindex`.
 
+**Template library (Training v2).** A handoff with `profile: "library"` (only with `sub: "LIBRARY"`
+and `portal: "staff"`; either alone is `invalid`) opens the one shared library profile
+(`pumpit_member_id = 'LIBRARY'`); its routines are the routine templates, and the banner reads
+*Staff: NAME is editing the Template library*. Weekly plan templates live in D1 (`training_plans`).
+JSON API, staff sessions only (member sessions 403): `GET /opengym/api/pumpit/templates`, and in a
+library session `POST /opengym/api/pumpit/templates/plans`, `PUT|DELETE .../plans/{id}`.
+The framing portal talks to the app with `postMessage` (same origin, parent window only):
+`pumpit:import` in (staff session on a Member only), `pumpit:imported` / `pumpit:ready` /
+`pumpit:library-changed` out.
+
 **Exercise media** is off in Pump It's deployment (`MEDIA=off`, built with `MEDIA_FETCH=0`): its licence is unsettled (NOTICE.md). It is never hotlinked. When licensed, `npm run build:pumpit` copies the 180 px stills and
 animations from the pinned `hasaneyldrm/exercises-dataset` commit into the build
 (`scripts/fetch-pumpit-media.sh`; **not committed**: see [NOTICE.md](NOTICE.md), the media is

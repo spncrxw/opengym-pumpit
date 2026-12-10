@@ -2,10 +2,14 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.jsx'
 import { MOBILE } from './lib/mobile.js'
+import { startPumpitBridge } from './lib/pumpit-bridge.js'
 import './index.css'
 
 // App.jsx restores per-route scroll itself; the browser's own attempt races it.
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
+
+// Pump It: portal <-> app messages (import requests in, ready/library-changed out).
+startPumpitBridge()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

@@ -5,6 +5,9 @@ const SKEW_S = 30 // clock skew allowed either way, in seconds
 const MAX_LIFETIME_S = 90 // the contract mints 60; allow a little slack, nothing longer
 const enc = new TextEncoder()
 
+// pumpit_member_id of the one shared Template library profile.
+export const LIBRARY_ID = 'LIBRARY'
+
 const b64uToBytes = s => {
   if (!/^[A-Za-z0-9_-]*$/.test(s)) throw new Error('bad base64url')
   const b = atob(s.replace(/-/g, '+').replace(/_/g, '/'))
@@ -21,7 +24,7 @@ export const bytesToB64u = bytes =>
 const isStr = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max
 
 /* Verifies a Pump It handoff token (compact JWS, HS256 only).
-   Returns { ok: true, claims } or { ok: false, reason } where reason is one of the four the
+   Returns { ok: true, claims } (claims.profile is 'library' for the Template library) or { ok: false, reason } where reason is one of the four the
    signed-out page knows: expired | invalid | wrong-portal. (replayed comes from the jti burn.)
    `portal` is the x-pumpit-portal header value the request arrived with. */
 export async function verifyHandoffToken(token, secret, portal, nowMs = Date.now()) {
@@ -68,6 +71,12 @@ export async function verifyHandoffToken(token, secret, portal, nowMs = Date.now
   if (claims.portal === 'staff') {
     if (!claims.staff || !isStr(claims.staff.id, 64) || !isStr(claims.staff.name, 120)) return bad
   } else if (claims.staff !== undefined) return bad
+  // The Template library: `profile: "library"` goes with sub "LIBRARY" on the staff portal and
+  // nowhere else, and that sub never opens without it. Member tokens never carry a profile.
+  if (claims.profile !== undefined && claims.profile !== 'library') return bad
+  const isLibrary = claims.profile === 'library'
+  if (isLibrary !== (claims.sub === LIBRARY_ID)) return bad
+  if (isLibrary && claims.portal !== 'staff') return bad
 
   const now = Math.floor(nowMs / 1000)
   if (claims.iat > now + SKEW_S) return bad // minted in the future
@@ -120,6 +129,71 @@ export function changedAreas(before, after) {
     if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.add(AREAS[k] || 'Settings')
   }
   return [...out]
+}
+
+/* ---------- Template library: weekly plan validation ---------- */
+
+const PLAN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+export const isPlanId = v => typeof v === 'string' && PLAN_ID_RE.test(v)
+
+// Validates a plan body. `routineIds` is the Set of current library routine ids. With `partial`
+// (PUT) absent fields are left out of the result; otherwise name and week are required.
+// Returns { ok: true, plan: { name?, note?, week? } } or { ok: false, error }.
+export function validatePlan(body, routineIds, { partial = false } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    return { ok: false, error: 'bad plan' }
+  const plan = {}
+  if (body.name !== undefined || !partial) {
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+    if (!name || name.length > 80) return { ok: false, error: 'name must be 1-80 characters' }
+    plan.name = name
+  }
+  if (body.note !== undefined && body.note !== null) {
+    if (typeof body.note !== 'string' || body.note.length > 500)
+      return { ok: false, error: 'note must be at most 500 characters' }
+    plan.note = body.note.trim()
+  } else if (!partial || body.note === null) plan.note = ''
+  if (body.week !== undefined || !partial) {
+    const w = body.week
+    if (!w || typeof w !== 'object' || Array.isArray(w))
+      return { ok: false, error: 'week required' }
+    const week = {}
+    for (const [d, id] of Object.entries(w)) {
+      if (!/^[0-6]$/.test(d)) return { ok: false, error: 'week keys are 0 to 6' }
+      if (typeof id !== 'string' || !routineIds.has(id))
+        return { ok: false, error: 'week has an unknown routine' }
+      week[d] = id
+    }
+    plan.week = week
+  }
+  return { ok: true, plan }
+}
+
+// The GET payload: the library's routines, the custom exercises they use, and the plans (days
+// whose routine has since been deleted are dropped from the plan as it is read).
+export function buildTemplates(state, plans) {
+  const routines = Array.isArray(state?.routines) ? state.routines.filter(r => r && r.id) : []
+  const ids = new Set(routines.map(r => r.id))
+  const used = new Set(routines.flatMap(r => (Array.isArray(r.ex) ? r.ex : []).map(e => e?.id)))
+  const customEx = (Array.isArray(state?.customEx) ? state.customEx : []).filter(
+    c => c && used.has(c.id)
+  )
+  return {
+    routines: routines.map(r => ({
+      id: r.id,
+      name: r.name || '',
+      emoji: r.emoji || '',
+      exercises: Array.isArray(r.ex) ? r.ex.length : 0,
+      routine: r
+    })),
+    customEx,
+    plans: plans.map(p => ({
+      id: p.id,
+      name: p.name,
+      note: p.note || '',
+      week: Object.fromEntries(Object.entries(p.week || {}).filter(([, id]) => ids.has(id)))
+    }))
+  }
 }
 
 /* ---------- responses ---------- */

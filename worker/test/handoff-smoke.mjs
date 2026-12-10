@@ -93,6 +93,87 @@ const changes = await (
 ).json()
 ok(changes.changes?.[0]?.staff === 'Sam' && changes.changes[0].area === 'Routines', 'audit visible')
 
+// ---- Training v2: Template library + templates API ----
+const libClaims = {
+  sub: 'LIBRARY',
+  name: 'Template library',
+  portal: 'staff',
+  staff: { id: 'S-1', name: 'Sam' }
+}
+for (const [name, tk] of [
+  ['library sub without profile', mint(libClaims)],
+  ['profile library with a member sub', mint({ ...libClaims, sub: 'M-X', profile: 'library' })],
+  ['profile library on a member portal token', mint({ sub: 'LIBRARY', profile: 'library' })]
+]) {
+  const portal = name.includes('member portal') ? 'member' : 'staff'
+  ok(
+    /reason=invalid/.test((await post(tk, portal)).headers.get('location') || ''),
+    'library token rule: ' + name
+  )
+}
+const lib = await post(mint({ ...libClaims, profile: 'library' }), 'staff')
+ok(lib.status === 303 && lib.headers.get('location') === '/opengym/', 'library handoff 303')
+const lc = (lib.headers.get('set-cookie') || '').split(';')[0]
+const libMe = await (await fetch(BASE + '/opengym/api/me', { headers: { cookie: lc } })).json()
+ok(libMe.profile === 'library' && libMe.actor?.kind === 'staff', 'library session profile')
+const J = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
+const T = BASE + '/opengym/api/pumpit/templates'
+const libPut = await fetch(BASE + '/opengym/api/data', {
+  method: 'PUT',
+  headers: { ...J, cookie: lc },
+  body: JSON.stringify({
+    state: {
+      routines: [{ id: 'smk1', name: 'Smoke push', emoji: 'x', ex: [{ id: 'bench', sets: 3 }] }]
+    }
+  })
+})
+ok(libPut.status === 200, 'library state write')
+const tpl = await (await fetch(T, { headers: { cookie: lc } })).json()
+ok(
+  tpl.routines?.some(r => r.id === 'smk1' && r.exercises === 1),
+  'templates lists library routines'
+)
+ok((await fetch(T, { headers: { cookie } })).status === 403, 'templates: member session 403')
+ok((await fetch(T)).status === 401, 'templates: anonymous 401')
+const staffRead = await fetch(T, { headers: { cookie: sc } })
+ok(staffRead.status === 200, 'templates: staff member session may read')
+const planUrl = T + '/plans'
+const mk = (ck, body) =>
+  fetch(planUrl, { method: 'POST', headers: { ...J, cookie: ck }, body: JSON.stringify(body) })
+ok(
+  (await mk(sc, { name: 'P', week: { 1: 'smk1' } })).status === 403,
+  'plan write: staff member session 403'
+)
+ok((await mk(cookie, { name: 'P', week: {} })).status === 403, 'plan write: member session 403')
+ok(
+  (await mk(lc, { name: 'P', week: { 1: 'nope' } })).status === 400,
+  'plan write: unknown routine 400'
+)
+const made = await mk(lc, { name: 'Smoke plan', note: 'n', week: { 1: 'smk1', 4: 'smk1' } })
+const plan = (await made.json()).plan
+ok(made.status === 200 && plan?.id && plan.week[4] === 'smk1', 'plan create')
+const upd = await fetch(planUrl + '/' + plan.id, {
+  method: 'PUT',
+  headers: { ...J, cookie: lc },
+  body: JSON.stringify({ name: 'Renamed' })
+})
+ok(upd.status === 200 && (await upd.json()).plan.name === 'Renamed', 'plan rename')
+const after = await (await fetch(T, { headers: { cookie: lc } })).json()
+ok(
+  after.plans.some(p => p.id === plan.id && p.name === 'Renamed'),
+  'plan listed'
+)
+const del = await fetch(planUrl + '/' + plan.id, {
+  method: 'DELETE',
+  headers: { ...J, cookie: lc }
+})
+ok(del.status === 200, 'plan delete')
+ok(
+  (await fetch(planUrl + '/' + plan.id, { method: 'DELETE', headers: { ...J, cookie: lc } }))
+    .status === 404,
+  'plan delete again 404'
+)
+
 for (const p of ['/', '/api/me', '/index.html']) {
   ok((await fetch(BASE + p)).status === 404, 'outside prefix 404: ' + p)
 }

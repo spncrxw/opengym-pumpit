@@ -1,3 +1,84 @@
+# Pump It Training (fork of openGym)
+
+This is **`spncrxw/opengym-pumpit`**, Pump It's public fork of [openGym](https://github.com/rcnsh/opengym)
+(itself a Cloudflare port of [openGym](https://gitlab.com/DuarteSantos8/opengym) by Duarte Santos),
+branded **Pump It Training**. It is **AGPL-3.0-or-later** and the complete source of what runs is
+this repository (also linked from the app's Settings, "Source code"). Pump It's own code lives
+elsewhere and holds none of this; this repo holds none of Pump It's.
+
+**What it is.** One Cloudflare Worker + D1, serving the app and its API only under **`/opengym/`**
+(everything else is 404). Each Pump It Member gets a Training profile (plan, routines, workouts,
+body weight). Members open it from the member portal, and staff can open and edit a Member's
+profile from the staff portal. It is framed same-origin by the portals (`frame-ancestors 'self'`).
+
+**The only way in is the handoff.** Passkey, password, guest, invite and pairing sign-up/sign-in,
+account deletion and the admin dashboard are all switched off (the routes answer 404 and the UI is
+gone). A portal page POSTs a short-lived token to `POST /opengym/pumpit/handoff`:
+
+- a compact JWS, **HS256** over `TRAINING_HANDOFF_SECRET`, minted by `pumpit-api`; claims `iss`
+  `pumpit-api`, `aud` `opengym`, `sub` (Member ID), `name`, `portal` (`member` | `staff`), `staff`
+  `{id,name}` (staff only), `iat`, `exp` (60 s), `jti`;
+- checked with WebCrypto (constant-time MAC compare): `alg` pinned to HS256, `iss`, `aud`, `exp`
+  (30 s skew), `iat` not in the future, and `portal` equal to the `x-pumpit-portal` header that
+  pumpit-master sets (a staff token never opens a session on the member host, nor the reverse);
+- `jti` is burned in D1 (`handoff_jti`, single use, swept after expiry): a replay is refused;
+- the user is found or created by `pumpit_member_id` (name refreshed each time) and a session
+  starts, recording the **actor** (`member`, or `staff` with id and name). Member sessions follow
+  `SESSION_DAYS` (90); **staff sessions last at most 4 hours**;
+- answer `303 /opengym/`. Any failure: `303 /opengym/pumpit/signed-out?reason=expired|invalid|wrong-portal|replayed`,
+  a page that only says "Open Training again from the portal".
+
+A staff session shows a fixed banner (*Staff: NAME is editing MEMBER's Training*), is refused the
+member's push/presence routes, and **every write is audited** (`staff_audit`, written before the
+change is applied) with the staff member. Members see them under Settings, *Changes by Pump It
+staff* (`GET /opengym/api/pumpit/staff-changes`). The session cookie is
+`Path=/opengym; Secure; HttpOnly; SameSite=Lax`, and every response carries a
+`Content-Security-Policy` (with `frame-ancestors 'self'`) and `X-Robots-Tag: noindex`.
+
+**Exercise media** is off in Pump It's deployment (`MEDIA=off`, built with `MEDIA_FETCH=0`): its licence is unsettled (NOTICE.md). It is never hotlinked. When licensed, `npm run build:pumpit` copies the 180 px stills and
+animations from the pinned `hasaneyldrm/exercises-dataset` commit into the build
+(`scripts/fetch-pumpit-media.sh`; **not committed**: see [NOTICE.md](NOTICE.md), the media is
+third-party and not AGPL) and the Worker serves them as static assets at `/opengym/img/*` and
+`/opengym/gif/*` (1,324 stills ~11 MB and 1,324 animations ~125 MB; largest file 227 KB, far inside
+the 20,000-file / 25 MiB limits). `MEDIA=off` stops serving them and the app shows its text /
+muscle-map view with no media requests at all.
+
+**How it is deployed (dev).** Worker `opengym-dev`, D1 database `opengym-dev`
+([`wrangler.dev.jsonc`](wrangler.dev.jsonc)): no route, `workers_dev: false`,
+`preview_urls: false`. The **only** way to reach it is the `TRAINING` service binding on
+`pumpit-master-dev`, which forwards `/opengym` and `/opengym/*` from `members-dev.pumpit.ca` and
+`staff-dev.pumpit.ca` unchanged, adding `x-pumpit-portal` and `x-pumpit-environment`.
+
+```bash
+npm ci
+npm run build:pumpit                         # frontend + media -> frontend/dist
+npx wrangler d1 create opengym-dev           # paste the id into wrangler.dev.jsonc
+npm run deploy:dev                           # migrations, then wrangler deploy -c wrangler.dev.jsonc
+```
+
+| Vars (`wrangler.dev.jsonc`) | Value |
+| --- | --- |
+| `BASE_PATH` | `/opengym` |
+| `MEDIA` | `off` (default for Pump It, until the media is licensed; `on` serves it) |
+| `ORIGIN` / `ORIGINS` | `https://members-dev.pumpit.ca` / that and `https://staff-dev.pumpit.ca` (cookie `Secure` flag and the CSRF fallback) |
+| `RP_ID`, `RP_NAME`, `VAPID_SUBJECT` | kept for the port's config; passkeys are unused |
+
+| Secrets (`wrangler secret put NAME -c wrangler.dev.jsonc`) | Notes |
+| --- | --- |
+| `TRAINING_HANDOFF_SECRET` | same value as on `pumpit-api-dev`; required (without it every handoff is refused) |
+| `SESSION_SECRET` | `openssl rand -hex 32`; required (the Worker refuses to answer without it) |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | optional; only for rest-timer / reminder push |
+
+Local: `cp .dev.vars.example .dev.vars` (throwaway values), `npx wrangler d1 migrations apply DB --local -c wrangler.dev.jsonc`,
+`npx wrangler dev -c wrangler.dev.jsonc`, then `npm run test:handoff` (signs its own tokens).
+`npm test` runs the Worker unit tests (every handoff refusal and replay); `cd frontend && npm test` the frontend's.
+
+The rest of this file is the openGym port's own README. Where it mentions passkeys, invites, the
+admin dashboard, `instance.jsonc` or the Deploy button, read it as upstream history: they do not
+apply to this fork.
+
+---
+
 # openGym on Cloudflare
 
 A Cloudflare port of [openGym](https://gitlab.com/DuarteSantos8/opengym) by Duarte Santos, a

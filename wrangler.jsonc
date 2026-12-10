@@ -15,7 +15,7 @@
   // ---------------------------------------------------------------------------------------
 
   "name": "opengym",
-  "main": "./worker/src/index.js",
+  "main": "./worker/src/entry.js",
 
   // >= 2026-08-04 enables nodejs_compat and nodejs_compat_v2 implicitly, which is what makes
   // node:crypto (createHmac / randomBytes / timingSafeEqual) and Buffer available unchanged.
@@ -29,7 +29,10 @@
     "directory": "./frontend/dist/",
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
+    // Pump It: every request goes through the Worker first, because the app lives under
+    // /opengym and the assets binding knows nothing of the prefix. The Worker strips it, answers
+    // 404 outside it, and only then asks ASSETS for the file (single-page fallback included).
+    "run_worker_first": true
   },
 
   // database_id is a placeholder. The Deploy button provisions a real database and rewrites it;
@@ -71,7 +74,10 @@
   // are set with `wrangler secret put`, or by the Deploy button from .dev.vars.example.
   "vars": {
     "RP_ID": "localhost",
-    "ORIGIN": "http://localhost:8787"
+    "ORIGIN": "http://localhost:8787",
+    // Pump It. The app answers only under this prefix; see worker/README.md and README.md.
+    "BASE_PATH": "/opengym",
+    "MEDIA": "on"
   },
 
   "dev": {

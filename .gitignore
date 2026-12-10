@@ -33,3 +33,7 @@ node_modules/
 node_modules
 .claude/
 .agents/
+
+# Pump It: exercise media copied in at build time by scripts/fetch-pumpit-media.sh. Never commit.
+frontend/public/img/
+frontend/public/gif/

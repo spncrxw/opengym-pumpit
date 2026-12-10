@@ -33,3 +33,16 @@ describe('webauthnOK', () => {
     expect(webauthnOK()).toBe(false)
   })
 })
+
+describe('apiUrl', () => {
+  it('never produces an absolute /api path (the portal hosts serve another backend there)', async () => {
+    const { apiUrl } = await import('./api.js')
+    expect(apiUrl('/api/me')).toBe('api/me')
+    expect(apiUrl('/api/data?x=1')).toBe('api/data?x=1')
+    expect(apiUrl('/api/me')).not.toMatch(/^\//)
+  })
+  it('still honours a paired remote base (mobile build only)', async () => {
+    const { apiUrl } = await import('./api.js')
+    expect(apiUrl('/api/me', 'https://gym.example.com')).toBe('https://gym.example.com/api/me')
+  })
+})

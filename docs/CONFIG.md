@@ -106,3 +106,10 @@ Two things are baked into the frontend bundle rather than read at runtime, so se
   pinned to a commit, so no media is hosted or committed here.
 - `VITE_MOBILE` — set only by `build:mobile`, which gates the Capacitor-only behaviour
   (file persistence, local notifications, wake lock). See [MOBILE.md](MOBILE.md).
+
+## Pump It fork
+
+`BASE_PATH` (default `/opengym`), `MEDIA` (`on`|`off`, default on), `ORIGINS` (comma-separated
+allowed origins, default `ORIGIN`) are vars. `TRAINING_HANDOFF_SECRET` is a secret. Passkey, invite,
+guest, admin and pairing settings (`INVITE_ONLY`, `ALLOW_GUEST`, `ADMIN_UIDS`) no longer do anything.
+See the top of the README for the full list.

@@ -6,27 +6,26 @@
    Handlers keep upstream's (req, res) shape via the shim at the bottom of this file, with a third
    `c` argument carrying per-request context — a Worker has no module-scope env to read from. */
 
-import {
-  generateRegistrationOptions,
-  verifyRegistrationResponse,
-  generateAuthenticationOptions,
-  verifyAuthenticationResponse
-} from '@simplewebauthn/server'
 import crypto from 'node:crypto'
 import { Store } from './store.js'
 import { config, sendPush } from './runtime.js'
 // Imported from the upstream tree rather than copied: both are pure, dependency-free ESM, so they
 // stay on the rebase path and the two runtimes can never disagree about wording or error text.
 import { dayReminderPush, restTimerPush, testPush } from './push-messages.js'
-import { verifyError } from './verify-error.js'
-
-export { RestTimer } from './user-do.js'
+import {
+  verifyHandoffToken,
+  encodeActor,
+  decodeActor,
+  changedAreas,
+  withSecurityHeaders,
+  signedOutPage
+} from './pumpit.js'
 
 const MAX_BODY = 5 * 1024 * 1024
 const MAX_SUBS_PER_USER = 20
 const PRESENCE_TTL = 70000 // ~3.5x the 20s client heartbeat, as upstream
-const CHALLENGE_TTL = 5 * 60000
-const PAIR_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no 0/O/1/I — read off a screen
+const HANDOFF_SKEW_MS = 30000
+const MAX_FORM = 8 * 1024
 
 /* ---------- sessions (signed cookie) ---------- */
 
@@ -49,21 +48,32 @@ function verifySig(secret, token) {
 
 const sessionVersion = user => user.sv || 0
 
-function makeSession(c, user) {
-  const exp = Date.now() + c.cfg.SESSION_DAYS * 86400000
-  return sign(c.cfg.SECRET, user.id + ':' + exp + ':' + sessionVersion(user))
+// Cookie value: uid:exp:sv:actor, signed. The actor says who is driving this session ("m" the
+// member, or "s<b64url>" a Pump It staff member) and, being inside the MAC, cannot be changed
+// by the client. A staff session is capped at STAFF_SESSION_MS.
+function makeSession(c, user, actor = { kind: 'member' }) {
+  const life = actor.kind === 'staff' ? c.cfg.STAFF_SESSION_MS : c.cfg.SESSION_DAYS * 86400000
+  const exp = Date.now() + life
+  return {
+    value: sign(
+      c.cfg.SECRET,
+      user.id + ':' + exp + ':' + sessionVersion(user) + ':' + encodeActor(actor)
+    ),
+    maxAge: Math.floor(life / 1000)
+  }
 }
 
-function sessionCookie(c, user) {
-  const maxAge = c.cfg.SESSION_DAYS * 86400
-  return (
-    `${c.cfg.COOKIE}=${makeSession(c, user)}; HttpOnly; Path=/; SameSite=Lax;` +
-    `${c.cfg.SECURE ? ' Secure;' : ''} Max-Age=${maxAge}`
-  )
+// Path=/opengym: the portal hosts serve a different backend at /api, and nothing outside the
+// app's prefix should ever see this cookie.
+const cookieAttrs = c =>
+  `HttpOnly; Path=${c.cfg.BASE_PATH || '/'}; SameSite=Lax;${c.cfg.SECURE ? ' Secure;' : ''}`
+
+function sessionCookie(c, user, actor) {
+  const { value, maxAge } = makeSession(c, user, actor)
+  return `${c.cfg.COOKIE}=${value}; ${cookieAttrs(c)} Max-Age=${maxAge}`
 }
 
-const clearCookie = c =>
-  `${c.cfg.COOKIE}=; HttpOnly; Path=/; SameSite=Lax;${c.cfg.SECURE ? ' Secure;' : ''} Max-Age=0`
+const clearCookie = c => `${c.cfg.COOKIE}=; ${cookieAttrs(c)} Max-Age=0`
 
 // Every value for a given name, in the order the browser sent them. Not reduced to one entry:
 // picking a winner silently would hand a shadowing cookie the session.
@@ -82,10 +92,7 @@ function sessionTokens(c, req) {
     c.cfg.COOKIE === c.cfg.LEGACY_COOKIE ? [c.cfg.COOKIE] : [c.cfg.COOKIE, c.cfg.LEGACY_COOKIE]
   const out = []
   for (const name of names) out.push(...cookieValues(req, name))
-  // The paired mobile app has no cookie jar shared with this origin, so it presents the same
-  // signed token as a bearer instead.
-  const auth = req.headers.authorization || ''
-  if (/^Bearer /i.test(auth)) out.push(auth.slice(7).trim())
+  // Pump It: no bearer tokens. The cookie is the only credential (the paired mobile app is off).
   return out
 }
 
@@ -93,82 +100,36 @@ async function readSession(c, req) {
   for (const token of sessionTokens(c, req)) {
     const payload = verifySig(c.cfg.SECRET, token)
     if (!payload) continue
-    const [uid, exp, ver] = payload.split(':')
+    const [uid, exp, ver, act] = payload.split(':')
     if (!uid || !(+exp > Date.now())) continue
+    // Cookies without an actor field are not ours (and a malformed one is refused): every
+    // session this fork mints carries one.
+    const actor = decodeActor(act)
+    if (!actor) continue
     const user = await c.store.getUser(uid)
     if (!user || user.disabled) continue
     // Cookies minted before `sv` existed have no third field and read as version 0, matching a
     // user who has never bumped — they stay valid until they expire.
     if (sessionVersion(user) !== (+ver || 0)) continue
-    return user
+    return { ...user, actor }
   }
   return null
 }
 
-const isAdmin = (c, user) => !!user && (user.admin === true || c.cfg.ADMIN_UIDS.includes(user.id))
-
-async function requireAdmin(c, req, res) {
-  const user = await readSession(c, req)
-  if (!user) {
-    json(res, 401, { error: 'not signed in' })
-    return null
-  }
-  if (!isAdmin(c, user)) {
-    json(res, 403, { error: 'not an admin' })
-    return null
-  }
-  return user
-}
-
 /* ---------- CSRF ---------- */
 
-// Exempt because they have to keep working from the mobile WebView, whose origin is never ORIGIN.
-const CSRF_EXEMPT = new Set([
-  'POST /api/register/options',
-  'POST /api/register/verify',
-  'POST /api/login/options',
-  'POST /api/login/verify',
-  'POST /api/pair/redeem'
-])
-
-function csrfOk(c, req, key) {
+function csrfOk(c, req) {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true
-  if (CSRF_EXEMPT.has(key)) return true
-  // The paired mobile app authenticates with a Bearer token. A browser never attaches one on its
-  // own, so there is no ambient authority for a hostile page to borrow and no origin to check.
-  // Without this every write from the Capacitor WebView is refused: its origin is https://localhost
-  // and its Sec-Fetch-Site is cross-site, so both checks below reject it. Pairing still succeeds,
-  // because pair/redeem is exempt above — which makes the failure look like a sync bug rather
-  // than a CSRF one.
-  if ((req.headers.authorization || '').startsWith('Bearer ')) return true
   // Sec-Fetch-Site is set by the browser itself and no page can forge it, and it states exactly
   // the property wanted here — more precisely than comparing origins can.
   const site = req.headers['sec-fetch-site']
   if (site) return site === 'same-origin' || site === 'none'
   const origin = req.headers.origin
   if (!origin) return true
-  return origin.replace(/\/+$/, '') === c.cfg.ORIGIN
+  return c.cfg.ORIGINS.includes(origin.replace(/\/+$/, ''))
 }
-
-/* ---------- challenges and pairing codes ---------- */
 
 const randB64 = n => crypto.randomBytes(n).toString('base64url')
-
-async function putChallenge(c, data) {
-  const cid = randB64(16)
-  await c.store.putChallenge(cid, data, Date.now() + CHALLENGE_TTL)
-  return cid
-}
-
-async function makePairCode(c) {
-  for (let i = 0; i < 5; i++) {
-    const code = Array.from(crypto.randomBytes(8))
-      .map(b => PAIR_CODE_ALPHABET[b % PAIR_CODE_ALPHABET.length])
-      .join('')
-    if (!(await c.store.pairingExists(code))) return code
-  }
-  throw new Error('could not mint a unique pairing code')
-}
 
 /* ---------- audit ---------- */
 
@@ -264,171 +225,26 @@ function userNow(tz) {
 
 const routes = {
   'GET /api/health': async (req, res, c) => {
-    const users = await c.store.listUsers()
-    json(res, 200, { ok: true, users: users.length })
+    json(res, 200, { ok: true })
   },
 
   'GET /api/config': async (req, res, c) =>
-    json(res, 200, { invite_only: c.cfg.INVITE_ONLY, allow_guest: c.cfg.ALLOW_GUEST }),
+    // Pump It: sign-in is the handoff only, so the invite/guest switches are fixed off. `media`
+    // tells the UI whether to ask for exercise stills/animations at all.
+    json(res, 200, { invite_only: false, allow_guest: false, pumpit: true, media: c.cfg.MEDIA }),
 
   'GET /api/me': async (req, res, c) => {
     const user = await readSession(c, req)
     if (!user) return json(res, 200, { user: null })
-    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(c, user) } })
+    json(res, 200, { user: { id: user.id, name: user.name, admin: false }, actor: user.actor })
   },
 
-  'POST /api/register/options': async (req, res, c) => {
-    const body = await readBody(req)
-    const name = String(body.name || '')
-      .trim()
-      .slice(0, 40)
-    if (!name) return json(res, 400, { error: 'name required' })
-    const code = String(body.code || '')
-      .trim()
-      .toUpperCase()
-    if (c.cfg.INVITE_ONLY && !(await c.store.findUsableInvite(code))) {
-      // The rejected code itself is never recorded — a near-miss guess in the log is a liability.
-      audit(c, req, 'auth.register.denied', { ok: false, name, msg: 'invite-rejected' })
-      return json(res, 403, { error: 'a valid invite code is required' })
-    }
-    const uid = randB64(12)
-    const options = await generateRegistrationOptions({
-      rpName: c.cfg.RP_NAME,
-      rpID: c.cfg.RP_ID,
-      userID: Buffer.from(uid),
-      userName: name,
-      userDisplayName: name,
-      attestationType: 'none',
-      authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
-      excludeCredentials: []
-    })
-    const cid = await putChallenge(c, { challenge: options.challenge, name, uid, code })
-    json(res, 200, { cid, options })
-  },
-
-  'POST /api/register/verify': async (req, res, c) => {
-    const body = await readBody(req)
-    const ch = await c.store.takeChallenge(body.cid)
-    if (!ch || !ch.uid) {
-      audit(c, req, 'auth.register.fail', { ok: false, msg: 'challenge-expired' })
-      return json(res, 400, { error: 'challenge expired — try again' })
-    }
-    let verification
-    try {
-      verification = await verifyRegistrationResponse({
-        response: body.credential,
-        expectedChallenge: ch.challenge,
-        expectedOrigin: c.cfg.ORIGIN,
-        expectedRPID: c.cfg.RP_ID,
-        requireUserVerification: false
-      })
-    } catch (e) {
-      // e.message can echo attacker-supplied response fields, so only the reason code is kept.
-      audit(c, req, 'auth.register.fail', { ok: false, name: ch.name, msg: 'verify-error' })
-      return json(res, 400, { error: verifyError(e, { rpId: c.cfg.RP_ID, origin: c.cfg.ORIGIN }) })
-    }
-    if (!verification.verified) {
-      audit(c, req, 'auth.register.fail', { ok: false, name: ch.name, msg: 'not-verified' })
-      return json(res, 400, { error: 'not verified' })
-    }
-    const { credential } = verification.registrationInfo
-    if (await c.store.getCred(credential.id)) {
-      audit(c, req, 'auth.register.fail', { ok: false, name: ch.name, msg: 'credential-exists' })
-      return json(res, 409, { error: 'credential already registered' })
-    }
-    // Re-check the invite at the last moment (it may have been used or revoked since options).
-    let invite = null
-    if (c.cfg.INVITE_ONLY) {
-      invite = await c.store.findUsableInvite(ch.code)
-      if (!invite) {
-        audit(c, req, 'auth.register.fail', { ok: false, name: ch.name, msg: 'invite-invalid' })
-        return json(res, 403, { error: 'invite code is no longer valid — ask for a new one' })
-      }
-    }
-    const user = { id: ch.uid, name: ch.name, created: new Date().toISOString(), sv: 0 }
-    if (invite) user.invitedBy = invite.code
-    await c.store.insertUser(user)
-    if (invite) await c.store.burnInvite(invite.code, user.id, user.created)
-    await c.store.insertCred({
-      id: credential.id,
-      userId: user.id,
-      publicKey: Buffer.from(credential.publicKey).toString('base64url'),
-      counter: credential.counter || 0,
-      transports: body.credential?.response?.transports || []
-    })
-    audit(c, req, 'auth.register.ok', { user, msg: invite ? invite.code : null })
-    json(
-      res,
-      200,
-      { user: { id: user.id, name: user.name, admin: isAdmin(c, user) } },
-      { 'Set-Cookie': sessionCookie(c, user) }
-    )
-  },
-
-  'POST /api/login/options': async (req, res, c) => {
-    const options = await generateAuthenticationOptions({
-      rpID: c.cfg.RP_ID,
-      userVerification: 'preferred',
-      allowCredentials: []
-    })
-    const cid = await putChallenge(c, { challenge: options.challenge })
-    json(res, 200, { cid, options })
-  },
-
-  'POST /api/login/verify': async (req, res, c) => {
-    const body = await readBody(req)
-    const ch = await c.store.takeChallenge(body.cid)
-    if (!ch) {
-      audit(c, req, 'auth.login.fail', { ok: false, msg: 'challenge-expired' })
-      return json(res, 400, { error: 'challenge expired — try again' })
-    }
-    const cred = await c.store.getCred(body.credential?.id)
-    if (!cred) {
-      // No credential id goes in the log: it is a stable handle for one passkey, and recording it
-      // would let an admin correlate an unknown device across attempts.
-      audit(c, req, 'auth.login.fail', { ok: false, msg: 'unknown-credential' })
-      return json(res, 404, { error: 'unknown passkey — create a profile first' })
-    }
-    let verification
-    try {
-      verification = await verifyAuthenticationResponse({
-        response: body.credential,
-        expectedChallenge: ch.challenge,
-        expectedOrigin: c.cfg.ORIGIN,
-        expectedRPID: c.cfg.RP_ID,
-        requireUserVerification: false,
-        credential: {
-          id: cred.id,
-          publicKey: Buffer.from(cred.publicKey, 'base64url'),
-          counter: cred.counter,
-          transports: cred.transports
-        }
-      })
-    } catch (e) {
-      audit(c, req, 'auth.login.fail', { ok: false, uid: cred.userId, msg: 'verify-error' })
-      return json(res, 400, { error: verifyError(e, { rpId: c.cfg.RP_ID, origin: c.cfg.ORIGIN }) })
-    }
-    if (!verification.verified) {
-      audit(c, req, 'auth.login.fail', { ok: false, uid: cred.userId, msg: 'not-verified' })
-      return json(res, 400, { error: 'not verified' })
-    }
-    await c.store.setCredCounter(cred.id, verification.authenticationInfo.newCounter)
-    const user = await c.store.getUser(cred.userId)
-    if (!user) {
-      audit(c, req, 'auth.login.fail', { ok: false, uid: cred.userId, msg: 'user-missing' })
-      return json(res, 500, { error: 'user missing' })
-    }
-    if (user.disabled) {
-      audit(c, req, 'auth.login.fail', { ok: false, user, msg: 'account-disabled' })
-      return json(res, 403, { error: 'this account has been disabled' })
-    }
-    audit(c, req, 'auth.login.ok', { user })
-    json(
-      res,
-      200,
-      { user: { id: user.id, name: user.name, admin: isAdmin(c, user) } },
-      { 'Set-Cookie': sessionCookie(c, user) }
-    )
+  // What Pump It staff changed in this profile. Newest first; the member's own sessions and
+  // staff sessions can both read it.
+  'GET /api/pumpit/staff-changes': async (req, res, c) => {
+    const user = await readSession(c, req)
+    if (!user) return json(res, 401, { error: 'not signed in' })
+    json(res, 200, { changes: await c.store.staffChanges(user.id) })
   },
 
   // The cookie is cleared either way; a logout with no valid session is not worth an entry.
@@ -436,48 +252,6 @@ const routes = {
     const user = await readSession(c, req)
     if (user) audit(c, req, 'auth.logout', { user })
     json(res, 200, { ok: true }, { 'Set-Cookie': clearCookie(c) })
-  },
-
-  // Bumping `sv` invalidates every cookie ever issued for the account, on every device. Passkeys
-  // are untouched: signing back in works immediately.
-  'POST /api/logout/all': async (req, res, c) => {
-    const user = await readSession(c, req)
-    if (!user) return json(res, 401, { error: 'not signed in' })
-    await c.store.updateUser(user.id, { sv: sessionVersion(user) + 1 })
-    audit(c, req, 'auth.logout.all', { user })
-    json(res, 200, { ok: true }, { 'Set-Cookie': clearCookie(c) })
-  },
-
-  'POST /api/pair/create': async (req, res, c) => {
-    const user = await readSession(c, req)
-    if (!user) return json(res, 401, { error: 'not signed in' })
-    const code = await makePairCode(c)
-    await c.store.putPairing(code, user.id, Date.now() + CHALLENGE_TTL)
-    audit(c, req, 'auth.pair.create', { user })
-    json(res, 200, { code })
-  },
-
-  // No session required — the code IS the credential, one-shot and 5-minute-lived.
-  'POST /api/pair/redeem': async (req, res, c) => {
-    const body = await readBody(req)
-    const code = String(body.code || '')
-      .trim()
-      .toUpperCase()
-    const p = await c.store.takePairing(code)
-    if (!p) {
-      audit(c, req, 'auth.pair.fail', { ok: false, msg: 'code-invalid' })
-      return json(res, 400, { error: 'invalid or expired code' })
-    }
-    const user = await c.store.getUser(p.uid)
-    if (!user || user.disabled) {
-      audit(c, req, 'auth.pair.fail', { ok: false, uid: p.uid, msg: 'user-unavailable' })
-      return json(res, 400, { error: 'invalid or expired code' })
-    }
-    audit(c, req, 'auth.pair.ok', { user })
-    json(res, 200, {
-      token: makeSession(c, user),
-      user: { id: user.id, name: user.name, admin: isAdmin(c, user) }
-    })
   },
 
   'GET /api/data': async (req, res, c) => {
@@ -493,6 +267,28 @@ const routes = {
     if (!body.state || typeof body.state !== 'object')
       return json(res, 400, { error: 'state required' })
     delete body.state.active // in-progress workouts stay device-local
+    if (user.actor.kind === 'staff') {
+      // Audited BEFORE the write and awaited: if the record cannot be made, the change is refused.
+      // A save that changes nothing (the client re-pushes on load) leaves no record.
+      const areas = changedAreas(await c.store.readState(user.id), body.state)
+      for (const area of areas) {
+        await c.store.staffAudit({
+          ts: Date.now(),
+          userId: user.id,
+          staffId: user.actor.id,
+          staffName: user.actor.name,
+          area,
+          method: req.method,
+          path: '/api/data'
+        })
+      }
+      if (areas.length) {
+        audit(c, req, 'staff.write', {
+          user,
+          msg: `${user.actor.id} (${user.actor.name}): ${areas.join(', ')}`
+        })
+      }
+    }
     await c.store.writeState(user.id, body.state)
     json(res, 200, { ok: true, ts: body.state._ts || null })
   },
@@ -570,145 +366,6 @@ const routes = {
       })
     } else await c.store.clearPresence(user.id)
     json(res, 200, { ok: true })
-  },
-
-  /* ---------- admin dashboard ---------- */
-
-  // Upstream reads every user's state file to build this. Here the same numbers come off the
-  // users table, denormalised on each PUT /api/data — see store.writeState.
-  'GET /api/admin/users': async (req, res, c) => {
-    if (!(await requireAdmin(c, req, res))) return
-    const [list, live] = await Promise.all([
-      c.store.listUsers(),
-      c.store.livePresence(PRESENCE_TTL)
-    ])
-    const users = await Promise.all(
-      list.map(async u => ({
-        id: u.id,
-        name: u.name,
-        created: u.created || null,
-        disabled: !!u.disabled,
-        admin: isAdmin(c, u),
-        invitedBy: u.invitedBy || null,
-        workouts: u.workouts || 0,
-        lastWorkout: u.lastWorkout || null,
-        lastSync: u.lastSync || null,
-        hasPush: await c.store.hasPush(u.id),
-        live: live.get(u.id) || null
-      }))
-    )
-    json(res, 200, { users, invite_only: c.cfg.INVITE_ONLY, now: Date.now() })
-  },
-
-  'GET /api/admin/user': async (req, res, c) => {
-    if (!(await requireAdmin(c, req, res))) return
-    const id = new URL(req.url, 'http://x').searchParams.get('id')
-    const u = await c.store.getUser(id)
-    if (!u) return json(res, 404, { error: 'no such user' })
-    const S = (await c.store.readState(u.id)) || {}
-    json(res, 200, {
-      user: {
-        id: u.id,
-        name: u.name,
-        created: u.created || null,
-        disabled: !!u.disabled,
-        admin: isAdmin(c, u),
-        invitedBy: u.invitedBy || null
-      },
-      unit: S.unit || 'kg',
-      lastSync: S._ts || null,
-      routines: (S.routines || []).map(r => ({
-        id: r.id,
-        name: r.name,
-        emoji: r.emoji,
-        count: (r.ex || []).length
-      })),
-      bodyweight: S.bodyweight || [],
-      workouts: (S.workouts || []).slice().reverse() // newest first for display
-    })
-  },
-
-  'POST /api/admin/user/disable': async (req, res, c) => {
-    const admin = await requireAdmin(c, req, res)
-    if (!admin) return
-    const body = await readBody(req)
-    const u = await c.store.getUser(body.id)
-    if (!u) return json(res, 404, { error: 'no such user' })
-    if (isAdmin(c, u)) return json(res, 400, { error: 'cannot disable an admin' })
-    const disabled = !!body.disabled
-    await c.store.updateUser(u.id, { disabled })
-    if (disabled) await c.store.clearPresence(u.id) // drop them off "training now" at once
-    audit(c, req, disabled ? 'admin.user.disable' : 'admin.user.enable', { user: admin, target: u })
-    json(res, 200, { ok: true, id: u.id, disabled })
-  },
-
-  'GET /api/admin/invites': async (req, res, c) => {
-    if (!(await requireAdmin(c, req, res))) return
-    json(res, 200, { invites: await c.store.listInvites(), invite_only: c.cfg.INVITE_ONLY })
-  },
-
-  'POST /api/admin/invites/new': async (req, res, c) => {
-    const admin = await requireAdmin(c, req, res)
-    if (!admin) return
-    const body = await readBody(req)
-    // 16 hex chars = 64 bits. There is no rate limiting by design, and /api/register/options tells
-    // a caller whether a code is good, so the code itself has to be the thing not worth guessing.
-    let code
-    do {
-      code = crypto.randomBytes(8).toString('hex').toUpperCase()
-    } while (await c.store.inviteExists(code))
-    const invite = {
-      code,
-      note: String(body.note || '').slice(0, 60),
-      createdBy: admin.id,
-      created: new Date().toISOString()
-    }
-    await c.store.insertInvite(invite)
-    audit(c, req, 'admin.invite.create', { user: admin, msg: code })
-    json(res, 200, { invite })
-  },
-
-  'POST /api/admin/invites/revoke': async (req, res, c) => {
-    const admin = await requireAdmin(c, req, res)
-    if (!admin) return
-    const body = await readBody(req)
-    const inv = await c.store.getInvite(String(body.code || '').toUpperCase())
-    if (!inv) return json(res, 404, { error: 'no such code' })
-    if (inv.used_by) return json(res, 400, { error: 'already used — cannot revoke' })
-    await c.store.dropInvite(inv.code)
-    audit(c, req, 'admin.invite.revoke', { user: admin, msg: inv.code })
-    json(res, 200, { ok: true })
-  },
-
-  /* ---------- activity log ---------- */
-
-  // Newest first, paged by id rather than by offset: the log grows at the front of this view, so
-  // an offset cursor would repeat a row whenever an event lands between two pages.
-  'GET /api/admin/audit': async (req, res, c) => {
-    if (!(await requireAdmin(c, req, res))) return
-    const q = new URL(req.url, 'http://x').searchParams
-    const limit = Math.max(1, Math.min(200, +q.get('limit') || 100))
-    const before = +q.get('before') || Infinity
-    const { events, total } = await c.store.auditPage({ limit, before, cat: q.get('cat') || '' })
-    json(res, 200, {
-      events,
-      total,
-      nextBefore: events.length === limit ? events[events.length - 1].id : null,
-      enabled: c.cfg.AUDIT_ON,
-      ip_mode: c.cfg.AUDIT_IP,
-      retention: { max: c.cfg.AUDIT_MAX, days: c.cfg.AUDIT_DAYS },
-      now: Date.now()
-    })
-  },
-
-  // Deleting the log is itself logged, and the id sequence is not reset — so a clear always leaves
-  // a visible gap in the ids and cannot be used to quietly erase a trace.
-  'POST /api/admin/audit/clear': async (req, res, c) => {
-    const admin = await requireAdmin(c, req, res)
-    if (!admin) return
-    await c.store.clearAudit()
-    audit(c, req, 'admin.audit.clear', { user: admin })
-    json(res, 200, { ok: true })
   }
 }
 
@@ -758,49 +415,42 @@ function makeRes() {
   }
 }
 
-async function handle(request, env, ctx) {
+// Things only the member should do: they act on the member's own devices, not on their data.
+// A staff session is refused rather than letting it subscribe the staff browser to the member's
+// push alerts or start the member's rest timer.
+const STAFF_REFUSED = new Set([
+  'POST /api/push/subscribe',
+  'POST /api/push/unsubscribe',
+  'POST /api/push/test',
+  'POST /api/push/rest-timer',
+  'POST /api/push/rest-timer/cancel',
+  'POST /api/activity'
+])
+
+const notFound = () => Response.json({ error: 'not found' }, { status: 404 })
+
+// `path` is the pathname with BASE_PATH already stripped ("/api/me"), so the route table keeps
+// upstream's keys.
+async function handle(request, env, ctx, cfg, path) {
   const url = new URL(request.url)
-  const cfg = config(env)
-
-  if (!cfg.SECRET) {
-    console.error('SESSION_SECRET is not set — every session would be forgeable. Refusing.')
-    return Response.json({ error: 'server misconfigured' }, { status: 500 })
-  }
-
   const res = makeRes()
-  // Same-origin never triggers CORS, so this only matters for the paired mobile app calling in
-  // from its own WebView origin. It carries no cookie (auth is the Authorization header instead),
-  // so Allow-Credentials is deliberately never set — reflecting the origin here cannot expose the
-  // cookie session to anyone.
-  const origin = request.headers.get('origin')
-  if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin)
-    res.setHeader('Vary', 'Origin')
-  }
-  if (request.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-      'Access-Control-Max-Age': '86400'
-    })
-    res.end()
-    return res.toResponse()
-  }
+  // No CORS: the app is same-origin only (the portals frame it from the same host).
+  if (request.method === 'OPTIONS') return notFound()
 
-  const key = request.method + ' ' + url.pathname
+  const key = request.method + ' ' + path
   const handler = routes[key]
-  if (!handler) return Response.json({ error: 'not found' }, { status: 404 })
+  if (!handler) return notFound()
 
   const headers = {}
   for (const [k, v] of request.headers) headers[k.toLowerCase()] = v
-  const req = { method: request.method, url: url.pathname + url.search, headers, _body: {} }
+  const req = { method: request.method, url: path + url.search, headers, _body: {} }
 
   const c = { env, ctx, cfg, store: new Store(env.DB) }
 
-  if (!csrfOk(c, req, key)) {
+  if (!csrfOk(c, req)) {
     // Logged, not audited: this is reachable without a session, and an entry per attempt would
     // let anyone fill the log.
-    console.warn('refused cross-origin', key, 'origin=' + origin, 'expected=' + cfg.ORIGIN)
+    console.warn('refused cross-origin', key, 'origin=' + headers.origin)
     return Response.json({ error: 'cross-origin request refused' }, { status: 403 })
   }
 
@@ -815,6 +465,12 @@ async function handle(request, env, ctx) {
   }
 
   try {
+    if (STAFF_REFUSED.has(key)) {
+      const u = await readSession(c, req)
+      if (u?.actor.kind === 'staff') {
+        return Response.json({ error: 'not available in a staff session' }, { status: 403 })
+      }
+    }
     await handler(req, res, c)
   } catch (e) {
     console.error(key, e)
@@ -823,15 +479,100 @@ async function handle(request, env, ctx) {
   return res.toResponse()
 }
 
+/* ---------- the handoff ---------- */
+
+const redirect = (location, headers = {}) =>
+  new Response(null, {
+    status: 303,
+    headers: { Location: location, 'Cache-Control': 'no-store', ...headers }
+  })
+
+// POST <base>/pumpit/handoff — the only way into a session. Every failure is the same 303 to the
+// signed-out page, with a reason from a fixed list and nothing else about what went wrong.
+export async function handoff(request, env, ctx, cfg) {
+  const fail = reason => redirect(`${cfg.BASE_PATH}/pumpit/signed-out?reason=${reason}`)
+  const type = (request.headers.get('content-type') || '').toLowerCase()
+  if (!type.startsWith('application/x-www-form-urlencoded')) return fail('invalid')
+  const text = await request.text()
+  if (text.length > MAX_FORM) return fail('invalid')
+  const token = new URLSearchParams(text).get('token')
+
+  // The proxy deletes any client-sent copy and sets this from the host it chose; without it
+  // (or with anything else) the request did not come through pumpit-master.
+  const portal = request.headers.get('x-pumpit-portal') || ''
+  const v = await verifyHandoffToken(token, cfg.HANDOFF_SECRET, portal)
+  if (!v.ok) return fail(v.reason)
+  const { claims } = v
+
+  const store = new Store(env.DB)
+  // Burn after every check has passed, so a refused token cannot be used up by an attacker, and
+  // before any user is touched, so a replay creates nothing.
+  const fresh = await store.burnJti(claims.jti, claims.exp * 1000 + 2 * HANDOFF_SKEW_MS)
+  if (!fresh) return fail('replayed')
+
+  const user = await store.upsertMemberUser(claims.sub, claims.name.trim() || 'Member', randB64(12))
+  if (!user) return fail('invalid')
+  const actor =
+    claims.portal === 'staff'
+      ? { kind: 'staff', id: claims.staff.id, name: claims.staff.name }
+      : { kind: 'member' }
+  const c = { env, ctx, cfg, store }
+  audit(c, { headers: Object.fromEntries(request.headers) }, 'pumpit.handoff', {
+    user,
+    msg: actor.kind === 'staff' ? `staff ${actor.id}` : 'member'
+  })
+  return redirect(`${cfg.BASE_PATH}/`, { 'Set-Cookie': sessionCookie(c, user, actor) })
+}
+
 /* ---------- entry points ---------- */
+
+async function route(request, env, ctx) {
+  const url = new URL(request.url)
+  const cfg = config(env)
+  const base = cfg.BASE_PATH
+  const p = url.pathname
+  if (base && p !== base && !p.startsWith(base + '/')) return notFound()
+  if (base && p === base) return redirect(base + '/' + url.search)
+  const rel = base ? p.slice(base.length) : p // always starts with "/"
+
+  if (!cfg.SECRET) {
+    console.error('SESSION_SECRET is not set — every session would be forgeable. Refusing.')
+    return Response.json({ error: 'server misconfigured' }, { status: 500 })
+  }
+
+  if (rel === '/pumpit/handoff') {
+    if (request.method !== 'POST') return notFound()
+    return handoff(request, env, ctx, cfg)
+  }
+  if (rel === '/pumpit/signed-out') return request.method === 'GET' ? signedOutPage() : notFound()
+  if (rel.startsWith('/api/')) return handle(request, env, ctx, cfg, rel)
+
+  // Everything else is the built frontend. The assets binding knows nothing of the prefix, so the
+  // request is re-aimed at the unprefixed path (run_worker_first sends all of it here first).
+  if (request.method !== 'GET' && request.method !== 'HEAD') return notFound()
+  // MEDIA=off: no stills or animations are served at all, so nothing can request them.
+  if (!cfg.MEDIA && (rel.startsWith('/img/') || rel.startsWith('/gif/'))) return notFound()
+  const inner = new URL(request.url)
+  inner.pathname = rel
+  const r = await env.ASSETS.fetch(new Request(inner, request))
+  // An asset redirect (e.g. /index.html -> /) carries an unprefixed Location; put the prefix back.
+  const loc = r.headers.get('location')
+  if (loc && loc.startsWith('/')) {
+    const out = new Response(r.body, r)
+    out.headers.set('location', base + loc)
+    return out
+  }
+  return r
+}
 
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url)
-    if (url.pathname.startsWith('/api/')) return handle(request, env, ctx)
-    // Everything else is the built frontend. run_worker_first in wrangler.jsonc means only /api/*
-    // reaches this Worker at all, so this is a belt-and-braces fallback.
-    return env.ASSETS.fetch(request)
+    try {
+      return withSecurityHeaders(await route(request, env, ctx))
+    } catch (e) {
+      console.error('unhandled', e)
+      return withSecurityHeaders(Response.json({ error: 'server error' }, { status: 500 }))
+    }
   },
 
   // Upstream scans every user every 10 seconds. A Cron Trigger fires at most once a minute, so a

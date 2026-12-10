@@ -1,6 +1,6 @@
 /* openGym service worker — runtime caching (works with Vite's hashed asset names).
    Media (img/gif) cache-first; everything else network-first with offline fallback. */
-const CACHE = 'opengym-rt-v1'
+const CACHE = 'pumpit-training-rt-v1'
 
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', e => {
@@ -14,11 +14,11 @@ self.addEventListener('activate', e => {
 self.addEventListener('push', e => {
   const data = e.data ? e.data.json() : {}
   e.waitUntil(
-    self.registration.showNotification(data.title || 'openGym', {
+    self.registration.showNotification(data.title || 'Pump It Training', {
       body: data.body || '',
       icon: 'icon-512.png',
       badge: 'icon-180.png',
-      tag: data.tag || 'opengym',
+      tag: data.tag || 'pumpit-training',
       renotify: true
     })
   )
@@ -36,7 +36,9 @@ self.addEventListener('notificationclick', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin) return
-  if (url.pathname.startsWith('/api/')) return // never cache auth/data
+  // Never cache auth/data. The app lives under /opengym, so this is "contains", not "starts with":
+  // a cached /opengym/api/data would hand one member's profile to the next person on the device.
+  if (url.pathname.includes('/api/') || url.pathname.includes('/pumpit/')) return
 
   const isMedia = url.pathname.includes('/img/') || url.pathname.includes('/gif/')
   if (isMedia) {

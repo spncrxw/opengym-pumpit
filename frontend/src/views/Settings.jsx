@@ -21,6 +21,35 @@ import {
 import Icon from '../components/Icon.jsx'
 import { Section, Row, SelectRow, Switch, Segmented, Button, TextField } from '../components/ui.jsx'
 
+const SOURCE_URL = 'https://github.com/spncrxw/opengym-pumpit'
+
+// What Pump It staff changed in this profile (date, staff name, area). The server records every
+// write made in a staff session; this is the member's view of that record.
+function StaffChanges() {
+  const [rows, setRows] = useState(null)
+  useEffect(() => {
+    api('/api/pumpit/staff-changes')
+      .then(d => setRows(d.changes || []))
+      .catch(() => setRows([]))
+  }, [])
+  if (!rows) return null
+  return (
+    <Section
+      title={t('Changes by Pump It staff')}
+      footer={rows.length ? undefined : t('Pump It staff have not changed anything here.')}>
+      {rows.map((r, i) => (
+        <Row
+          key={i}
+          icon="wrench"
+          iconTint="var(--indigo)"
+          title={t(r.area)}
+          subtitle={new Date(r.ts).toLocaleString() + ' · ' + r.staff}
+        />
+      ))}
+    </Section>
+  )
+}
+
 export default function Settings() {
   const nav = useNavigate()
   const S = useStore(s => s.S)
@@ -248,24 +277,7 @@ export default function Settings() {
               icon="personCircle"
               iconTint="var(--grey)"
               title={user.name}
-              subtitle={t('Signed in with passkey — data syncs to this profile.')}
-            />
-            {user.admin && (
-              <Row
-                icon="wrench"
-                iconTint="var(--indigo)"
-                title={t('Admin dashboard')}
-                accessory="chevron"
-                onClick={() => nav('/admin')}
-              />
-            )}
-            <Row
-              icon="link"
-              iconTint="var(--blue)"
-              title={t('Pair the mobile app')}
-              subtitle={t('Connect the openGym app on your phone to this account.')}
-              accessory="chevron"
-              onClick={() => useUI.getState().openSheet(close => <PairSheet close={close} />)}
+              subtitle={t('Signed in from your Pump It portal — data syncs to this profile.')}
             />
             <Row
               icon="signOut"
@@ -281,52 +293,15 @@ export default function Settings() {
                   confirmText: t('Sign out'),
                   danger: true,
                   onConfirm: () => {
-                    signOut()
-                    nav('/home')
+                    signOut() // ends the session, then shows the signed-out page
                   }
                 })
               }
             />
-            <Row
-              icon="shield"
-              iconTint="var(--red)"
-              title={t('Sign out everywhere')}
-              subtitle={t('Ends this profile’s sessions on all your devices.')}
-              danger
-              onClick={signOutEverywhere}
-            />
           </>
-        ) : webauthnOK() ? (
-          <>
-            <Row
-              icon="sparkles"
-              iconTint="var(--acc)"
-              title={t('Create passkey profile')}
-              subtitle={t('Keeps your data safe and separate per person.')}
-              accessory="chevron"
-              onClick={registerHere}
-            />
-            <Row
-              icon="person"
-              iconTint="var(--blue)"
-              title={t('Sign in with passkey')}
-              accessory="chevron"
-              onClick={signInHere}
-            />
-          </>
-        ) : (
-          <Row
-            icon="lock"
-            iconTint="var(--grey)"
-            title={t('Passkeys not supported in this browser.')}
-          />
-        )}
+        ) : null}
       </Section>
-      {!user && !DEMO && !MOBILE && (
-        <p className="sect-f" style={{ marginTop: -18, marginBottom: 22 }}>
-          {t('Guest mode — data lives only in this browser.')}
-        </p>
-      )}
+      {user && !MOBILE && !DEMO && <StaffChanges />}
 
       {/* ---------- general ---------- */}
       <Section
@@ -706,18 +681,22 @@ export default function Settings() {
         address bar and no about box, so without this there is no way to tell which build you
         are running, or whether an update actually installed. */}
       <div className="dim small" style={{ textAlign: 'center', marginTop: 4, lineHeight: 1.6 }}>
-        openGym v{__APP_VERSION__} · {t('free & open source (AGPL v3)')}
+        Pump It Training · based on openGym v{__APP_VERSION__} · {t('free & open source (AGPL v3)')}
         <br />
         {/* AGPL-3.0 §13: anyone using this over the network must be offered the Corresponding
-          Source of *this* version, not upstream's — so the first link is the fork. §5(a) also
-          wants a prominent notice that it was modified, with a date. Deliberately not run
-          through t(): a licence notice that only appears in some locales is not "prominent". */}
-        modified fork, changed 2026-09 —{' '}
-        <a href="https://github.com/rcnsh/opengym" target="_blank" rel="noopener">
-          source code for this version
+          Source of *this* version — this fork's, which includes the Pump It changes. §5(a) also
+          wants a prominent notice that it was modified. Deliberately not run through t(): a
+          licence notice that only appears in some locales is not "prominent". */}
+        modified fork, changed 2026-12 —{' '}
+        <a href={SOURCE_URL} target="_blank" rel="noopener">
+          Source code
         </a>
         <br />
-        upstream:{' '}
+        based on{' '}
+        <a href="https://github.com/rcnsh/opengym" target="_blank" rel="noopener">
+          rcnsh/opengym
+        </a>
+        , upstream{' '}
         <a href="https://gitlab.com/DuarteSantos8/opengym" target="_blank" rel="noopener">
           openGym by Duarte Santos
         </a>{' '}

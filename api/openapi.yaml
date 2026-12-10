@@ -2,6 +2,12 @@
 # Source of truth: api/server.js (a single framework-free Node file). Every route the
 # server registers is documented here; if you add a route there, add it here too.
 # Browsable version: https://opengym.duarte-santos.ch/api.html
+#
+# PUMP IT FORK (spncrxw/opengym-pumpit): this file still describes upstream's full surface, but
+# the fork serves only a subset, all under the /opengym prefix (BASE_PATH). NOT served there:
+# /api/register/*, /api/login/*, /api/logout/all, /api/pair/*, /api/admin/* (answer 404).
+# Added: POST /opengym/pumpit/handoff and GET /opengym/pumpit/signed-out (HTML, not part of
+# the JSON API; see README.md), GET /api/pumpit/staff-changes, and `actor` on GET /api/me.
 openapi: 3.1.0
 
 info:
@@ -68,6 +74,8 @@ servers:
     description: Your self-hosted instance
 
 tags:
+  - name: pumpit
+    description: Pump It fork additions
   - name: meta
     description: Health and public configuration
   - name: auth
@@ -129,6 +137,14 @@ paths:
                   invite_only:
                     type: boolean
                     description: When true, registration requires a valid invite code.
+                  pumpit:
+                    type: boolean
+                    description: Pump It fork only. Always true there.
+                  media:
+                    type: boolean
+                    description: >-
+                      Pump It fork only. `MEDIA=on|off`: whether exercise stills and animations
+                      are served.
                   allow_guest:
                     type: boolean
                     description: >-
@@ -151,6 +167,46 @@ paths:
                 type: object
                 properties:
                   user: { $ref: '#/components/schemas/SessionUser' }
+                  actor:
+                    description: >-
+                      Pump It fork only. Who is driving the session: the member, or a Pump It
+                      staff member acting on the member's behalf.
+                    oneOf:
+                      - type: object
+                        required: [kind]
+                        properties: { kind: { const: member } }
+                      - type: object
+                        required: [kind, id, name]
+                        properties:
+                          kind: { const: staff }
+                          id: { type: string }
+                          name: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/pumpit/staff-changes:
+    get:
+      tags: [pumpit]
+      operationId: getStaffChanges
+      summary: Changes made to this profile by Pump It staff (Pump It fork only)
+      description: |
+        Newest first, at most 50. One entry per area changed by a write made in a staff
+        session (`PUT /api/data`), with the staff member's name and the time.
+      responses:
+        '200':
+          description: The list, possibly empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ts: { type: integer, description: Unix milliseconds }
+                        staff: { type: string }
+                        area: { type: string, example: Routines }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /api/register/options:

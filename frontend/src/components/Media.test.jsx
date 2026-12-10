@@ -7,9 +7,10 @@ import Media from './Media.jsx'
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const mocks = vi.hoisted(() => {
-  const state = { S: { gifSize: 'full' } }
+  const state = { S: { gifSize: 'full' }, config: { media: true } }
   state.snapshot = () => ({
     S: state.S,
+    config: state.config,
     update: mut => {
       const next = structuredClone(state.S)
       mut(next)
@@ -29,6 +30,7 @@ const EX = { id: 'bench', n: 'bench press', gif: 'bench.gif', img: 'bench.jpg' }
 let host, root
 beforeEach(() => {
   mocks.S = { gifSize: 'full' }
+  mocks.config = { media: true }
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -72,5 +74,17 @@ describe('Media gifSize', () => {
     mount({ minimizable: true })
     expect(host.querySelector('.exmedia img')).toBeTruthy()
     expect(host.querySelector('.exmedia.mini')).toBeFalsy()
+  })
+})
+
+describe('MEDIA=off (Pump It)', () => {
+  it.each([
+    ['server says off', { media: false }],
+    ['config not loaded yet', null]
+  ])('renders nothing and requests nothing when %s', (_, cfg) => {
+    mocks.config = cfg
+    mount({ minimizable: true })
+    expect(host.querySelector('img')).toBeNull()
+    expect(host.innerHTML).toBe('')
   })
 })

@@ -15,7 +15,8 @@ export default function Media({ ex, id, compact, minimizable }) {
   const [playing, setPlaying] = useState(true)
   const gifSize = useStore(s => s.S.gifSize)
   const update = useStore(s => s.update)
-  if (!ex.gif) return null
+  const mediaOn = useMediaOn()
+  if (!mediaOn || !ex.gif) return null
   if (minimizable && gifSize === 'off') return null
   const mini = minimizable && gifSize === 'mini'
   const toggleSize = e => {
@@ -51,8 +52,15 @@ export default function Media({ ex, id, compact, minimizable }) {
   )
 }
 
+// Pump It: MEDIA=on|off on the server (/api/config). Anything but a positive `media: true` —
+// including the config not having arrived yet — requests no media at all, so an instance with
+// MEDIA=off never sees a single image or animation request, and one that is still loading never
+// guesses. With it off the exercise cards close up exactly as for a custom exercise.
+export const useMediaOn = () => useStore(s => s.config?.media === true)
+
 export function Thumb({ ex }) {
-  if (!ex.img)
+  const mediaOn = useMediaOn()
+  if (!mediaOn || !ex.img)
     return (
       <div className="thumb thumb-x">
         <Icon name="dumbbell" />

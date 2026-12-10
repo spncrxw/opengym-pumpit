@@ -2,6 +2,16 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## PUMP IT FORK — read first
+
+This repo is `spncrxw/opengym-pumpit`, the Pump It Training fork. See the top of README.md. In short:
+the app is mounted under `/opengym` (`BASE_PATH`), the ONLY way in is `POST /opengym/pumpit/handoff`
+(`worker/src/pumpit.js`, `worker/src/index.js`), passkey/guest/invite/pair/admin routes are removed,
+the frontend must never request an absolute `/api/...` (use `lib/api.js`), media is served from the
+Worker (never hotlinked; NEVER open or describe the media files — NOTICE.md), and the dev Worker is
+`wrangler.dev.jsonc` (`opengym-dev`). The rest of this file describes the upstream port and is
+partly out of date for those parts.
+
 ## What this is
 
 openGym is a self-hosted gym & body-weight tracker PWA. In this fork it is one Cloudflare Worker
@@ -25,7 +35,7 @@ worker/    THE DEPLOYMENT. src/ is the Worker: same route table as api/server.js
            (req, res) shim, D1 for storage, a Durable Object alarm for the rest timer, a Cron
            Trigger for day reminders. src/store.js is the D1 layer; src/push-messages.js and
            src/verify-error.js came from api/ and are live code. migrations/ is the D1 schema
-           (`wrangler d1 migrations apply DB`). test/ has the node:test units and smoke.mjs.
+           (`wrangler d1 migrations apply DB`). test/ has the node:test units and handoff-smoke.mjs.
            See worker/README.md.
 frontend/  React 19 + Vite app (src/views, src/components, src/store, src/lib). Builds to static
            files the Worker serves. android/ + ios/ are the Capacitor shells (docs/MOBILE.md).
@@ -52,7 +62,7 @@ shared, so API and training-logic changes need applying in both places.
 # The Worker, locally (miniflare + local D1). Secrets go in .dev.vars at the repo root.
 npm install && npx wrangler d1 migrations apply DB --local && npm run dev
 npm test                    # node:test — push copy, verify-error, the config merge
-npm run test:smoke          # integration test; needs `npm run dev` running, and INVITE_ONLY=1
+npm run test:handoff        # Pump It handoff smoke; needs `wrangler dev -c wrangler.dev.jsonc` running
 npm run config              # write wrangler.instance.json without deploying
 npm run deploy:instance     # merge + migrate + deploy; Workers Builds runs this on main
 

@@ -55,10 +55,13 @@ jobs:
 
       # wrangler.jsonc points assets.directory at frontend/dist, which is gitignored and so is
       # absent on a fresh checkout — wrangler refuses to bundle without it. A stub is enough:
-      # this job exists to check the Worker, the smoke test only calls /api/*, and the real
-      # frontend build is covered by test.yml.
+      # this job exists to check the Worker, and the real
+      # frontend build is covered by test.yml. The stub index.html lets the smoke test check that
+      # the Worker serves the app document under /opengym/ with its headers.
       - name: Stub the asset directory
-        run: mkdir -p frontend/dist && touch frontend/dist/.keep
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html><title>Pump It Training</title>\n' > frontend/dist/index.html
 
       # Catches broken imports, a bad wrangler.jsonc, and the 3 MB Free-plan size cap. Both
       # configs are checked: the generic one the Deploy button uses, and the merged one this
@@ -66,37 +69,30 @@ jobs:
       - name: Bundle
         run: |
           npx wrangler deploy --dry-run --outdir=.build
+          npx wrangler deploy --dry-run --outdir=.build -c wrangler.dev.jsonc
           npm run config
           npx wrangler deploy --dry-run --outdir=.build -c wrangler.instance.json
 
-      # The smoke test mints its own session cookies, so it needs the same SESSION_SECRET the
-      # Worker verifies with. Throwaway, generated per run, never leaves the runner.
-      # INVITE_ONLY is set here rather than in wrangler.jsonc — the generic config leaves it off,
-      # and the invite assertions need it on.
+      # The handoff smoke test signs its own tokens, so it needs the same TRAINING_HANDOFF_SECRET
+      # the Worker verifies with. Throwaway, generated per run, never leaves the runner.
       - name: Local secrets
         run: |
           {
             printf 'SESSION_SECRET=%s\n' "$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
-            printf 'ADMIN_UIDS=testuid000001\n'
-            printf 'ORIGIN=http://127.0.0.1:8787\n'
-            printf 'RP_ID=localhost\n'
-            printf 'INVITE_ONLY=1\n'
+            printf 'TRAINING_HANDOFF_SECRET=%s\n' "$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
           } > .dev.vars
 
       - name: Local database
-        run: |
-          npx wrangler d1 migrations apply DB --local
-          npx wrangler d1 execute DB --local --command \
-            "INSERT OR REPLACE INTO users (id, name, created) VALUES ('testuid000001', 'tester', '2026-01-01T00:00:00.000Z')"
+        run: npx wrangler d1 migrations apply DB --local -c wrangler.dev.jsonc
 
       - name: Smoke test
         run: |
-          npx wrangler dev --port 8787 --log-level error &
+          npx wrangler dev -c wrangler.dev.jsonc --port 8787 --log-level error &
           for i in $(seq 1 60); do
-            curl -sf http://127.0.0.1:8787/api/health -o /dev/null && break
+            curl -sf http://127.0.0.1:8787/opengym/api/health -o /dev/null && break
             sleep 1
           done
-          curl -sf http://127.0.0.1:8787/api/health -o /dev/null || {
+          curl -sf http://127.0.0.1:8787/opengym/api/health -o /dev/null || {
             echo "wrangler dev never became ready"; exit 1;
           }
-          npm run test:smoke
+          npm run test:handoff

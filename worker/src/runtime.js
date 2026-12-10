@@ -8,10 +8,29 @@ import webpush from 'web-push'
 // so this is rebuilt per call; it is cheap and keeps the defaults in one place.
 export function config(env) {
   const ORIGIN = (env.ORIGIN || 'http://localhost:8787').replace(/\/+$/, '')
-  const SECURE = /^https:/i.test(ORIGIN)
+  // Secure unless this is plain-http local dev: a mistyped ORIGIN must not silently drop it.
+  const SECURE = !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(ORIGIN)
   const auditMax = env.AUDIT_MAX === undefined ? 5000 : +env.AUDIT_MAX
   const auditDays = +(env.AUDIT_DAYS || 0)
+  // Pump It: the app lives under one prefix (default /opengym) and answers 404 anywhere else.
+  // Normalised to "/seg" with no trailing slash; "" would mean "mounted at the root".
+  const rawBase = String(env.BASE_PATH === undefined ? '/opengym' : env.BASE_PATH).trim()
+  const BASE_PATH = rawBase.replace(/\/+$/, '').replace(/^(?!\/)(.+)$/, '/$1')
+  // Two portal hosts reach this Worker, so more than one origin is legitimate. ORIGIN stays the
+  // first/primary; ORIGINS is the comma-separated full list used by the CSRF fallback.
+  const ORIGINS = String(env.ORIGINS || ORIGIN)
+    .split(',')
+    .map(s => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
   return {
+    BASE_PATH,
+    ORIGINS,
+    // MEDIA=on|off. Off: the exercise stills/animations are not served and the app shows its
+    // text/muscle-map view. Anything but an explicit off value is on.
+    MEDIA: !/^(0|false|no|off)$/i.test(String(env.MEDIA || 'on')),
+    HANDOFF_SECRET: env.TRAINING_HANDOFF_SECRET || '',
+    // Pump It Staff's Clerk session cap; a staff session never outlives it.
+    STAFF_SESSION_MS: 4 * 3600 * 1000,
     RP_ID: env.RP_ID || 'localhost',
     ORIGIN,
     RP_NAME: env.RP_NAME || 'openGym',
@@ -24,11 +43,10 @@ export function config(env) {
     ALLOW_GUEST: !/^(0|false|no|off)$/i.test(env.ALLOW_GUEST || ''),
     SESSION_DAYS: Math.max(1, +(env.SESSION_DAYS || 90) || 90),
     SECURE,
-    // The __Host- prefix makes the browser guarantee the cookie is host-only, which is what stops
-    // a sibling subdomain planting a shadowing session cookie. It requires Secure, so over plain
-    // http://localhost the old name stays. Both are accepted on the way in.
-    COOKIE: SECURE ? '__Host-gymsid' : 'gymsid',
-    LEGACY_COOKIE: 'gymsid',
+    // Pump It: the cookie is scoped to Path=/opengym (the portal hosts share their origin with
+    // another backend), and __Host- demands Path=/, so __Secure- is the strongest prefix left.
+    COOKIE: SECURE ? '__Secure-gymsid' : 'gymsid',
+    LEGACY_COOKIE: SECURE ? '__Secure-gymsid' : 'gymsid',
     SECRET: env.SESSION_SECRET || '',
     VAPID_PUBLIC: env.VAPID_PUBLIC_KEY || '',
     VAPID_PRIVATE: env.VAPID_PRIVATE_KEY || '',

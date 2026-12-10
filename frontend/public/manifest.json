@@ -1,7 +1,7 @@
 {
-  "name": "openGym",
-  "short_name": "openGym",
-  "description": "Personal gym & body weight tracker",
+  "name": "Pump It Training",
+  "short_name": "Pump It",
+  "description": "Your Pump It training plan and workout log",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

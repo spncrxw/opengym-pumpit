@@ -39,7 +39,7 @@
       "binding": "DB",
       "database_name": "opengym-dev",
       // PLACEHOLDER: the lead runs `wrangler d1 create opengym-dev` and pastes the id here.
-      "database_id": "REPLACE-WITH-opengym-dev-D1-DATABASE-ID",
+      "database_id": "f7241939-b4b2-4c77-beec-28dde666d8da",
       "migrations_dir": "./worker/migrations"
     }
   ],
@@ -55,7 +55,7 @@
     "BASE_PATH": "/opengym",
     // on | off. Off: the exercise stills/animations are not served and the app shows its
     // text / muscle-map view.
-    "MEDIA": "on",
+    "MEDIA": "off",
     // Cookie flags and the CSRF fallback key off these. The Worker is only ever reached through
     // the two dev portals, so both are legitimate; ORIGIN is the primary one.
     "ORIGIN": "https://members-dev.pumpit.ca",

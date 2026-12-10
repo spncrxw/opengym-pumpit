@@ -35,7 +35,7 @@ staff* (`GET /opengym/api/pumpit/staff-changes`). The session cookie is
 `Path=/opengym; Secure; HttpOnly; SameSite=Lax`, and every response carries a
 `Content-Security-Policy` (with `frame-ancestors 'self'`) and `X-Robots-Tag: noindex`.
 
-**Exercise media** is never hotlinked. `npm run build:pumpit` copies the 180 px stills and
+**Exercise media** is off in Pump It's deployment (`MEDIA=off`, built with `MEDIA_FETCH=0`): its licence is unsettled (NOTICE.md). It is never hotlinked. When licensed, `npm run build:pumpit` copies the 180 px stills and
 animations from the pinned `hasaneyldrm/exercises-dataset` commit into the build
 (`scripts/fetch-pumpit-media.sh`; **not committed**: see [NOTICE.md](NOTICE.md), the media is
 third-party and not AGPL) and the Worker serves them as static assets at `/opengym/img/*` and
@@ -59,7 +59,7 @@ npm run deploy:dev                           # migrations, then wrangler deploy 
 | Vars (`wrangler.dev.jsonc`) | Value |
 | --- | --- |
 | `BASE_PATH` | `/opengym` |
-| `MEDIA` | `on` (or `off`) |
+| `MEDIA` | `off` (default for Pump It, until the media is licensed; `on` serves it) |
 | `ORIGIN` / `ORIGINS` | `https://members-dev.pumpit.ca` / that and `https://staff-dev.pumpit.ca` (cookie `Secure` flag and the CSRF fallback) |
 | `RP_ID`, `RP_NAME`, `VAPID_SUBJECT` | kept for the port's config; passkeys are unused |
 

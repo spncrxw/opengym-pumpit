@@ -5,7 +5,8 @@
 # committed (frontend/public/img and gif are gitignored): the files exist only in the build.
 #
 # Source: hasaneyldrm/exercises-dataset, pinned to the commit openGym 1.2.14 used. The images and
-# animations are (c) Gym visual and are NOT covered by the AGPL — see NOTICE.md. This script only
+# animations come from ExerciseDB v1 (AscendAPI) via that dataset; their licence is unsettled and
+# they are NOT covered by the AGPL (see NOTICE.md). Pump It keeps MEDIA=off until it holds a licence. This script only
 # counts and copies them; nothing reads their contents.
 #
 # Skipped when MEDIA_FETCH=0 (the Worker still builds; MEDIA=on will then 404 the files, and the

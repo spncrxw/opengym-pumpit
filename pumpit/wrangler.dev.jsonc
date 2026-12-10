@@ -1,0 +1,39 @@
+// Pump It Training, development: pumpit-training-dev. pumpit-master's dev Worker reaches it through
+// its TRAINING service binding only (no route, no workers.dev, no preview URLs).
+// Secrets (wrangler secret put -c wrangler.dev.jsonc): SESSION_SECRET, TRAINING_HANDOFF_SECRET;
+// optional VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY for rest-timer alerts.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "pumpit-training-dev",
+  "main": "src/worker/entry.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../upstream/frontend/dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pumpit-training-dev",
+      // Set when the database is created (wrangler d1 create pumpit-training-dev).
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "REST_TIMERS", "class_name": "RestTimers" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RestTimers"] }],
+  "vars": {
+    "BASE_PATH": "/opengym",
+    "MEDIA": "on",
+    "ORIGINS": "https://members-dev.pumpit.ca,https://staff-dev.pumpit.ca",
+    "SESSION_DAYS": "90"
+  },
+  "observability": { "enabled": true }
+}

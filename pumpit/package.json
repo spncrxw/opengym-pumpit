@@ -1,0 +1,31 @@
+{
+  "name": "pumpit-training",
+  "version": "1.4.6-pumpit.1",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "description": "Pump It Training: openGym v1.4.6 on one Cloudflare Worker and D1, opened only by the Pump It portals' handoff.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "npm --prefix ../upstream/frontend ci --ignore-scripts && npm --prefix ../upstream/frontend run build && bash scripts/stage-media.sh",
+    "test": "node --test 'test/**/*.test.ts' && npm --prefix ../upstream/frontend exec -- vitest run --config ../../pumpit/vitest.config.ts",
+    "test:worker": "node --test 'test/**/*.test.ts'",
+    "test:app": "npm --prefix ../upstream/frontend exec -- vitest run --config ../../pumpit/vitest.config.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "wrangler dev -c wrangler.dev.jsonc",
+    "smoke": "node test/smoke.ts",
+    "check:deploy": "wrangler deploy --dry-run -c wrangler.dev.jsonc",
+    "migrate:dev": "wrangler d1 migrations apply DB --remote -c wrangler.dev.jsonc",
+    "deploy:dev": "wrangler d1 migrations apply DB --remote -c wrangler.dev.jsonc && wrangler deploy -c wrangler.dev.jsonc"
+  },
+  "dependencies": {
+    "web-push": "3.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261119.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.165.0"
+  }
+}

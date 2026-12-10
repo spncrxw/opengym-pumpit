@@ -16,6 +16,8 @@ import { guardFocusZoom } from './lib/viewport-zoom.js'
 import { initBuildCaps } from './lib/channel.js'
 import { startNetLog } from './lib/net-log.js'
 import { applyDisplay } from './lib/display-prefs.js'
+// Pump It: the portal bridge and the staff banner (apps/training/pumpit/src/app).
+import { startPumpit } from '@pumpit/index.js'
 
 // App.jsx restores per-route scroll itself; the browser's own attempt races it.
 // A script that dies before the app draws would otherwise leave the boot logo lifting forever.
@@ -32,6 +34,10 @@ applyDisplay()
 
 // Settings → About → Network log (lib/net-log.js): from the very first request on.
 if (MOBILE) startNetLog()
+
+// Pump It: portal messages in and out, the staff banner, the features this build leaves out. Before
+// the first render, which reads what it switches.
+startPumpit()
 
 const render = () => createRoot(document.getElementById('root')).render(
   <StrictMode><App /></StrictMode>

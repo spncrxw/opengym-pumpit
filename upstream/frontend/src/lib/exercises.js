@@ -1,10 +1,12 @@
-import { EXDB, EXALIAS } from './exercises-data.js'
+import { EXDB as EXDB_ALL, EXALIAS } from './exercises-data.js'
+// Pump It: the media switch (<meta name="pumpit-media">). With it off the catalogue has no pictures.
+import { catalogueFor } from '@pumpit/media.js'
 import MUSCLE_MAP from './exercise-muscle-map.json' with { type: 'json' }
 import V13_IDS from './catalogue-v13-ids.json' with { type: 'json' }
 import { t, getVersion, exerciseNameSearchText, bindOwnExercise } from './i18n-core.js'
 import { exerciseAliases, aliasSnapshot } from './exercise-aliases.js'
 
-export { EXDB }
+export const EXDB = catalogueFor(EXDB_ALL)
 
 // EXDB carries each exercise as the catalogue describes it in words (target, secondary muscles).
 // Where someone has drawn the muscles more precisely (catalogue "muscleMap": the compound lifts,

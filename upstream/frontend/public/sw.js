@@ -4,7 +4,8 @@
    itself lives in localStorage. `CACHE` carries the build hash (vite.config.js rewrites it), so
    every deploy is a new worker with its own cache and the previous build's files are dropped on
    activate; the media cache (`MEDIA`) is kept across builds. */
-const CACHE = 'opengym-rt-__BUILD__'
+// Pump It: its own cache name, so a browser that also has openGym on this origin keeps the two apart.
+const CACHE = 'pumpit-training-rt-__BUILD__'
 // Where the page leaves this browser's push device id (lib/push.js shareDeviceId) for the
 // pushsubscriptionchange handler below, which has no localStorage to read it from. Not a build
 // cache, so activate's sweep leaves it alone.
@@ -209,9 +210,9 @@ self.addEventListener('push', e => {
     // One alert per kind: a new rest-timer push replaces the last one instead of stacking
     // up in the tray (issue #172). `tag` alone should do that, but iOS keeps every one, so
     // the previous notification with the same tag is closed by hand first.
-    const tag = data.tag || 'opengym'
+    const tag = data.tag || 'pumpit-training'
     try { for (const n of await self.registration.getNotifications({ tag })) n.close() } catch {}
-    await self.registration.showNotification(data.title || 'openGym', {
+    await self.registration.showNotification(data.title || 'Pump It Training', {
       body: data.body || '',
       icon: 'icon-512.png',
       // The status bar draws the badge as a mask: the mark in white on clear, not the square icon.
@@ -268,6 +269,9 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin) return
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith(API)) return    // never cache auth/data
+  // Pump It: the handoff and the signed-out page (…/pumpit/…) and any /api/ path are never cached: a
+  // cached answer would hand one Member's session or profile to the next person on the device.
+  if (url.pathname.includes('/api/') || url.pathname.includes('/pumpit/')) return
 
   if (isMediaPath(url.pathname)) {
     e.respondWith(media(e))

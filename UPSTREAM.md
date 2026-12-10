@@ -20,7 +20,30 @@ Pump It Training is openGym, by Duarte Santos, run on one Cloudflare Worker with
 
 ## Patches to upstream files
 
-None yet.
+Every patch is small and marked `Pump It:` (HTML files: `<!-- Pump It -->`). Behaviour that is Pump It's alone
+lives in `pumpit/src/app/` and is imported from the frontend as `@pumpit/…` (an alias in `vite.config.js`).
+Features are left out by switches that stay off until `startPumpit()` turns them on, which only `main.jsx`
+does: upstream's own tests, which never start it, still run upstream's code as shipped.
+
+All under `upstream/frontend/`:
+
+| File | Patch |
+| --- | --- |
+| `index.html` | Title, description and the iOS app title say "Pump It Training". |
+| `public/manifest.json` | Name, short name and description. |
+| `public/sw.js` | Cache name `pumpit-training-rt-<build>` (renamed in `src/lib/sw*.test.js` too); notification defaults; never caches a path with `/api/` or `/pumpit/`. |
+| `vite.config.js` | `@pumpit` alias to `pumpit/src/app`, `resolve.dedupe` for react, react-dom and zustand (that folder has no `node_modules`), `server.fs.allow` one level wider. |
+| `src/main.jsx` | `startPumpit()` before the first render: portal bridge, staff banner, modules this build lacks. |
+| `src/store/useStore.js` | `boot()` hands the `/api/me` answer (actor, profile, memberId) to `@pumpit/session.js` before the user is set; `clearLocalSession()` and the 401 path clear it; `doPush()` calls `notifyPushed()` after a push the server accepted (the portal's `pumpit:library-changed`); a `?link=` (device link) or `?oidc=` address is ignored. |
+| `src/App.jsx` | The sign-in screen is `@pumpit/SignedOut.jsx` (sends a visitor to `pumpit/signed-out?reason=expired`); the `/connect`, `/assistants`, `/trainer` and `/admin` routes are off; the Zepp watch relay is not started (its routes would 404 on every start). |
+| `src/views/Modules.jsx` | The Modules page does not ask the Zepp relay for linked watches. |
+| `src/lib/exercises.js` | The catalogue loses `img`, `gif` and the twin drawings when `<meta name="pumpit-media" content="off">` (`@pumpit/media.js`). |
+| `src/views/settings-pages.js` | `pageVisible()` hides the Integrations, API tokens, Trainer, Coach and Zepp pages (route, root and search). |
+| `src/views/Settings.jsx` | Account: passkey, OIDC, password, device-link, pairing, sign-out-everywhere, Admin, Trainer and Community rows and "Delete account" give way to `@pumpit/AccountRows.jsx` and "Changes by Pump It staff"; no passkey list is loaded; no WebDAV backup row, no Hevy import, no "Use your subscription" row; About gets the Pump It / modified-fork / Source code line (`@pumpit/AboutPumpit.jsx`). |
+| `src/lib/sw.test.js`, `sw-media.test.js`, `sw-lazy.test.js` | The cache name only. |
+
+The Pump It tests are in `pumpit/test/app/`; `pumpit/vitest.config.ts` runs them with upstream's suite and leaves
+out only the upstream tests that read files this repository does not vendor (listed there).
 
 ## Upgrading
 

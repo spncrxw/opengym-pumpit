@@ -17,6 +17,7 @@ import { readWatchStatus, readGarminLink } from '../lib/watch-settings.js'
 import { moduleCopy, groupCopy, presetCopy } from '../lib/modules-copy.js'
 import { confirmSheet } from '../sheets.jsx'
 import { Section, Row, SelectRow, Switch } from '../components/ui.jsx'
+import { isPumpit } from '@pumpit/features.js'   // Pump It
 
 /* What is connected right now, read once when the page opens. Each answer is a promise that never
    rejects: a check that fails counts as nothing connected, and the switch simply goes off. */
@@ -37,7 +38,8 @@ function useConnections() {
       if (readWatchStatus() || readGarminLink()) put({ watch: true })
     }
     if (user && !DEMO) {
-      import('../lib/watch-relay.js').then(m => m.relayLinks()).then(links => { if (links.length) put({ watch: true }) }).catch(() => {})
+      // Pump It: no Zepp relay to ask (its server routes are not served).
+      if (!isPumpit()) import('../lib/watch-relay.js').then(m => m.relayLinks()).then(links => { if (links.length) put({ watch: true }) }).catch(() => {})
       if ((config?.integrations?.providers || []).includes('webhook')) {
         api('/api/integrations').then(d => {
           const n = (d?.connections || []).filter(c => c.provider === 'webhook' && !c.paused).length

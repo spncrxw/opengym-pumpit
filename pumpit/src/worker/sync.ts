@@ -146,14 +146,22 @@ export function commitState(cur: JsonObject | null, state: JsonObject, options: 
   return { ok: true, next: state, rev: curRev + 1, storedRev, wid: options.wid };
 }
 
-/** The areas a staff write changed, as the Member reads them. A write that changes nothing has none. */
+/** What an empty profile already holds for any area: nothing set yet. */
+const EMPTY_VALUES = new Set(["null", "false", "0", '""', "[]", "{}"]);
+
+const isEmpty = (value: JsonValue | undefined): boolean => EMPTY_VALUES.has(content(value));
+
+/**
+ * The areas a staff write changed, as the Member reads them. A write that changes nothing has none.
+ * With no stored document the write is compared with the empty default document, so a first write
+ * names only the areas it actually fills, not every area the client sends as an empty default.
+ */
 export function changedAreas(before: JsonObject | null, after: JsonObject): string[] {
   const old = before ?? {};
   const keys = new Set([...Object.keys(old), ...Object.keys(after)]);
+  const differs = (key: string): boolean => (before === null ? !isEmpty(after[key]) : content(old[key]) !== content(after[key]));
 
-  const areas = [...keys].flatMap((key) =>
-    NOT_A_CHANGE.has(key) || content(old[key]) === content(after[key]) ? [] : [AREAS.get(key) ?? "Settings"],
-  );
+  const areas = [...keys].flatMap((key) => (NOT_A_CHANGE.has(key) || !differs(key) ? [] : [AREAS.get(key) ?? "Settings"]));
 
   return [...new Set(areas)];
 }

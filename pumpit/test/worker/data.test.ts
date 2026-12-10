@@ -150,6 +150,15 @@ test("staff writes are audited per area; a write that changes nothing leaves no 
   assert.equal(h.db.count("staff_audit"), 2);
 });
 
+test("f7: a staff import into an empty profile audits only the areas it filled", async () => {
+  const h = harness();
+  const staff = await signIn(h, staffToken(), "staff");
+  const empty = { routines: [ROUTINE], workouts: [], customEx: [], exWeights: {}, measurements: [], dayNotes: {}, bodyweight: [], week: {} };
+
+  assert.equal((await call(h, "PUT", "/api/data", staff, { state: empty }, STAFF_HOST)).status, 200);
+  assert.deepEqual(h.db.rows("SELECT area FROM staff_audit").map((row) => row["area"]), ["Routines"]);
+});
+
 test("staff cannot touch the Member's devices: push, rest timer, activity", async () => {
   const h = harness();
   const staff = await signIn(h, staffToken(), "staff");
@@ -219,6 +228,8 @@ test("changedAreas: what a Member reads, without bookkeeping or restamping", () 
   assert.deepEqual(changedAreas({ a: 1 }, { a: 1 }), []);
   assert.deepEqual(changedAreas(null, { routines: [1], week: { 1: "x" } }).toSorted(), ["Routines", "Weekly plan"]);
   assert.deepEqual(changedAreas({ _ts: 1, active: 1 }, { _ts: 2 }), []);
+  // f7: a first write to an empty profile names only the areas it fills, not the empty defaults the client sends
+  assert.deepEqual(changedAreas(null, { routines: [1], workouts: [], week: {}, customEx: [], dayNotes: {}, bodyweight: [], theme: "" }), ["Routines"]);
   assert.deepEqual(changedAreas({ lang: "en" }, { lang: "fr" }), ["Settings"]);
   assert.deepEqual(changedAreas({ routines: [{ id: "r", _u: 1 }] }, { routines: [{ id: "r", _u: 2 }] }), []);
 });

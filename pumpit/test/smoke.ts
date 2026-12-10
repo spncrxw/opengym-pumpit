@@ -1,4 +1,4 @@
-// Local smoke of the Training Worker (pumpit-training-dev) under `wrangler dev --local`: the handoff
+// Local smoke of the Training Worker (pumpit-training-dev) in wrangler's local mode: the handoff
 // (R210), the session, openGym 1.4.6's 409 merge answer, the Template library and weekly plans
 // (Training v2), the staff audit (R211). Run it with `npm run smoke` from apps/training/pumpit.
 //
@@ -36,6 +36,13 @@ function list(value: JsonValue | undefined): JsonValue[] {
   assert.ok(Array.isArray(value), `expected a list, got ${JSON.stringify(value)}`);
 
   return value;
+}
+
+/** The headers every answer carries, from the Worker or from the assets layer's _headers (R210). */
+function secured(answer: Answer): void {
+  assert.match(answer.headers.get("content-security-policy") ?? "", /frame-ancestors 'self'/);
+  assert.equal(answer.headers.get("x-robots-tag"), "noindex");
+  assert.equal(answer.headers.get("x-content-type-options"), "nosniff");
 }
 
 const said = (answer: Answer, status: number): void => assert.equal(answer.status, status, `HTTP ${answer.status} ${answer.text.slice(0, 200)}`);
@@ -347,6 +354,26 @@ async function main(): Promise<boolean> {
 
         said(media, 200);
         assert.match(media.contentType, /image\/webp/);
+        secured(media);
+      },
+    },
+    {
+      name: "static files (served without the Worker) and the Worker's own 404s carry the security headers",
+      run: async () => {
+        const script = readdirSync(join(appDir, "..", "upstream", "frontend", "dist", "assets")).find((name) => name.endsWith(".js"));
+
+        assert.ok(script !== undefined, "the build has no assets/*.js");
+
+        const file = await stranger.get(`/assets/${script}`);
+
+        said(file, 200);
+        secured(file);
+        assert.match(file.headers.get("cache-control") ?? "", /immutable/);
+
+        const missing = await stranger.get("/no/such/page");
+
+        said(missing, 404);
+        secured(missing);
       },
     },
   ];

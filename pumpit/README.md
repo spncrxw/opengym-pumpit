@@ -70,7 +70,7 @@ npx wrangler secret put VAPID_PRIVATE_KEY -c wrangler.dev.jsonc
 ```
 
 Without `SESSION_SECRET` the Worker refuses every request; without `TRAINING_HANDOFF_SECRET` every handoff is
-refused. For `wrangler dev` put local values in `.dev.vars` (ignored by git). The Worker has no route,
+refused. For `npm run dev` put local values in `.dev.vars` (ignored by git). The Worker has no route,
 no workers.dev URL and no preview URL: pumpit-master's dev Worker reaches it through its `TRAINING` service
 binding only.
 
@@ -91,20 +91,31 @@ OPENGYM_SRC=/path/to/openGym bash scripts/stage-media.sh   # or pass the path as
 
 It refuses a checkout that is not v1.4.6 (the version in `frontend/package.json`, and a `NOTICE.md`
 identical to the vendored one). Today: 6,554 stills + 6,554 clips + `NOTICE.md` = 13,109 files, about 215 MiB,
-13,356 files in the whole build, largest file about 2 MB. `npm run build` runs it last, so set `OPENGYM_SRC`
-first. The Worker serves `/opengym/exercise-media/*` only with `MEDIA=on` and injects
-`<meta name="pumpit-media" content="on|off">` into the app's `index.html`, which the app reads.
+13,356 files in the whole build, largest file about 2 MB. `npm run build` runs it before writing `_headers`, so set
+`OPENGYM_SRC` first. With `MEDIA=on` (dev) the media are static files the Worker never sees; with
+`MEDIA=off` (production config) `wrangler.jsonc` routes `/opengym/exercise-media/*` to the Worker, which
+answers 404. Either way the Worker injects `<meta name="pumpit-media" content="on|off">` into the app's
+`index.html`, which the app reads.
+
+## Static files and the Worker
+
+The build is served under `/opengym/` by the assets layer (`assets.base_path`). `run_worker_first` sends
+everything to the Worker except the app's own files (`assets/`, the icons, `sw.js`, `manifest.json` and, with
+`MEDIA=on`, `exercise-media/`), so those cost no Worker request. They get the same security headers from
+`dist/_headers`, which `npm run build` writes last (`src/site/headers.ts`). The Worker still answers the
+API, the handoff, the signed-out page, the app document and every path that is not a file.
 
 ## Run and check
 
 ```sh
 npm ci                  # here, and in ../upstream/frontend (npm --prefix ../upstream/frontend ci)
-OPENGYM_SRC=... npm run build        # frontend build, then stage-media.sh
+OPENGYM_SRC=... npm run build        # frontend build, stage-media.sh, then dist/_headers
 npm run typecheck
 npm test                # worker unit tests, then the frontend tests
 npm run check:deploy    # wrangler deploy --dry-run for the dev config
 npm run smoke           # local end-to-end, below
-npm run dev             # wrangler dev for poking around (needs .dev.vars)
+npm run migrate:local   # once: the local D1 for npm run dev
+npm run dev             # the dev Worker on 127.0.0.1:8787 (needs .dev.vars; PORT to change)
 ```
 
 From the repository root `npm run lint:full` and `npm run typecheck` must stay at 0 errors (R194); the
@@ -113,10 +124,14 @@ vendored `upstream/` is excluded from the lint.
 ### Smoke
 
 `npm run smoke` (`node test/smoke.ts`, Node 22.18+) needs the build in `../upstream/frontend/dist` and no
-Cloudflare login. It writes a throwaway `.dev.vars` (random secrets; refuses to overwrite one it did not write,
-removes its own at the end), applies the migrations to a fresh local D1 in a temporary folder
-(`SMOKE_TMP` picks where, default the system temp dir), starts `wrangler dev --local` on free ports, runs
-the steps, stops the Worker and exits non-zero if any step failed. The Worker's log is printed at the end.
+Cloudflare login. It generates random secrets, applies the migrations to a fresh local D1 in a temporary folder
+(`SMOKE_TMP` picks where, default the system temp dir), starts the dev Worker in local mode on a free port,
+runs the steps, stops the Worker and exits non-zero if any step failed. The Worker's log lines are printed as
+it runs.
+
+`npm run dev` and the smoke start the Worker through wrangler's API (`unstable_startWorker`) with file
+watching off, not with `wrangler dev`: the CLI always watches the assets directory, and with the ~13,000
+staged media files in it, everything it spawns afterwards fails with `spawn EBADF` on macOS.
 
 Steps: health and signed-out config; signed-out `/api/me` 401 and a path outside `/opengym` 404; member
 handoff 303 + cookie; `/api/me`; replayed `jti` (`reason=replayed`); `wrong-portal`, `expired`, `invalid`
@@ -124,8 +139,8 @@ refusals; `PUT /api/data` from rev 0, a second PUT from the stale `baseRev` givi
 state}`, the merged retry; member refused by the templates API; cross-origin write refused; library handoff,
 a routine put into the library, `POST /api/pumpit/templates/plans` with its id, `GET /api/pumpit/templates`,
 plan PUT and DELETE; a staff session on a Member (read-only templates, its write audited and listed in
-`staff-changes`); sign out; the app document's media meta and, if media is staged, one still served (status and
-type only).
+`staff-changes`); sign out; the app document's media meta and, if media is staged, one still served (status,
+type and security headers only); a static build file and a Worker 404 both carrying the security headers.
 
 ## Deploy (dev only)
 

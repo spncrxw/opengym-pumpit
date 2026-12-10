@@ -44,11 +44,12 @@ test("the app document: media meta injected, its inline script allowed by hash a
   assert.equal(contentSecurityPolicy([]).includes("script-src 'self'"), true);
 });
 
-test("assets are served with the prefix taken off; an asset redirect gets it back", async () => {
+test("files come from the assets layer under the base path; its redirects pass through; only GET and HEAD", async () => {
   const h = harness();
 
   assert.equal(await (await h.fetch(`${MEMBER_HOST}/opengym/assets/app.js`)).text(), "console.log('app')");
   assert.equal((await h.fetch(`${MEMBER_HOST}/opengym/index.html`)).headers.get("location"), "/opengym/");
+  assert.equal((await h.fetch(`${MEMBER_HOST}/opengym/nothing/here.js`)).status, 404);
   assert.equal((await h.fetch(`${MEMBER_HOST}/opengym/assets/app.js`, { method: "POST" })).status, 404);
 });
 

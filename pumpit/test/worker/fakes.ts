@@ -128,22 +128,23 @@ export interface Harness {
 
 const INDEX = "<!doctype html><html><head><script>window.boot=1</script></head><body></body></html>";
 
+/** The built app as the assets layer serves it: under /opengym/ (assets.base_path), nothing else. */
 const FILES = new Map([
-  ["/index.html", INDEX],
-  ["/assets/app.js", "console.log('app')"],
-  ["/exercise-media/still/0001.webp", "still"],
+  ["/opengym/index.html", INDEX],
+  ["/opengym/assets/app.js", "console.log('app')"],
+  ["/opengym/exercise-media/still/0001.webp", "still"],
 ]);
 
 function assetAnswer(request: Request): Response {
   const path = new URL(request.url).pathname;
 
-  if (path === "/index.html") return new Response(null, { status: 307, headers: { location: "/" } });
+  if (path === "/opengym/index.html") return new Response(null, { status: 307, headers: { location: "/opengym/" } });
 
-  const file = path === "/" ? "/index.html" : path;
+  const file = path === "/opengym/" ? "/opengym/index.html" : path;
   const body = FILES.get(file);
 
-  // As not_found_handling "single-page-application": an unknown path is the app.
-  if (body === undefined) return new Response(INDEX, { headers: { "content-type": "text/html; charset=utf-8" } });
+  // not_found_handling "none".
+  if (body === undefined) return new Response("Not Found", { status: 404 });
 
   return new Response(body, { headers: { "content-type": file.endsWith(".html") ? "text/html; charset=utf-8" : "text/plain" } });
 }

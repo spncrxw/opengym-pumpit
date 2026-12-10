@@ -1,6 +1,8 @@
 // The Worker's front door: everything under BASE_PATH (/opengym), nothing outside it. The handoff
-// and the signed-out page are Pump It's; /api is api.ts; everything else is the built app, from the
-// static assets binding (run_worker_first sends every request here first).
+// and the signed-out page are Pump It's; /api is api.ts; the app document comes from the static
+// assets with the media switch put in. The app's other files (assets/, exercise-media/) never reach
+// the Worker: wrangler's run_worker_first leaves them to the assets layer, whose _headers file
+// (site.ts) gives them the same security headers.
 
 import { handleApi, json } from "./api.ts";
 import { settingsOf } from "./env.ts";
@@ -80,26 +82,11 @@ async function appDocument(response: Response, settings: Settings): Promise<{ re
 }
 
 async function asset(request: Request, env: TrainingEnv, settings: Settings, rel: string): Promise<{ readonly response: Response; readonly hashes: string[] }> {
-  // MEDIA=off: no stills or clips are served at all.
+  // MEDIA=off: no stills or clips are served at all (wrangler.jsonc routes them here for that).
   if (!settings.media && rel.startsWith(MEDIA_PREFIX)) return { response: notFound(), hashes: [] };
 
-  // The assets binding knows nothing of the prefix: the request is re-aimed at the unprefixed path.
-  const inner = new URL(request.url);
-
-  inner.pathname = rel;
-
-  const answer = await env.ASSETS.fetch(new Request(inner, request));
-  const location = answer.headers.get("location");
-
-  // An asset redirect (/index.html -> /) carries an unprefixed Location: the prefix goes back on.
-  if (location !== null && location.startsWith("/")) {
-    const out = new Response(answer.body, answer);
-
-    out.headers.set("Location", `${settings.basePath}${location}`);
-
-    return { response: out, hashes: [] };
-  }
-
+  // The assets are served under BASE_PATH (assets.base_path), so the request goes on as it came.
+  const answer = await env.ASSETS.fetch(new Request(request.url, request));
   const html = (answer.headers.get("content-type") ?? "").startsWith("text/html");
 
   return html && answer.ok && request.method === "GET" ? appDocument(answer, settings) : { response: answer, hashes: [] };

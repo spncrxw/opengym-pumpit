@@ -13,8 +13,25 @@
   "assets": {
     "directory": "../upstream/frontend/dist",
     "binding": "ASSETS",
-    "run_worker_first": true,
-    "not_found_handling": "single-page-application"
+    // The app's files are served under /opengym/ by the assets layer, without running the Worker, and
+    // get their headers from dist/_headers (src/site/headers.ts). The Worker runs for everything else:
+    // the API, the handoff, the app document (the media switch goes into it), and every path that is
+    // not a file, so each of those answers carries the security headers too.
+    // MEDIA=on: the media are static files too.
+    "base_path": "/opengym/",
+    "run_worker_first": [
+      "/*",
+      "!/opengym/assets/*",
+      "!/opengym/app-icons/*",
+      "!/opengym/watch/*",
+      "!/opengym/sw.js",
+      "!/opengym/manifest.json",
+      "!/opengym/icon-180.png",
+      "!/opengym/icon-512.png",
+      "!/opengym/badge-96.png",
+      "!/opengym/exercise-media/*"
+    ],
+    "not_found_handling": "none"
   },
   "d1_databases": [
     {

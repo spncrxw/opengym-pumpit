@@ -9,6 +9,7 @@ export interface Answer {
   readonly location: string | null;
   readonly setCookie: string | null;
   readonly contentType: string;
+  readonly headers: Headers;
   readonly text: string;
   readonly json: JsonValue | undefined;
 }
@@ -37,7 +38,7 @@ export function newClient(origin: string, base: string): Client {
     // Name=value only; Max-Age=0 clears, as a browser would.
     if (setCookie !== null) cookie = /Max-Age=0/i.test(setCookie) ? null : (setCookie.split(";")[0] ?? null);
 
-    return { status: response.status, location: response.headers.get("location"), setCookie, contentType: response.headers.get("content-type") ?? "", text, json: parseJson(text) };
+    return { status: response.status, location: response.headers.get("location"), setCookie, contentType: response.headers.get("content-type") ?? "", headers: response.headers, text, json: parseJson(text) };
   };
 
   return {

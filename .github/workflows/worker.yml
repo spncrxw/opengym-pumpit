@@ -55,10 +55,13 @@ jobs:
 
       # wrangler.jsonc points assets.directory at frontend/dist, which is gitignored and so is
       # absent on a fresh checkout — wrangler refuses to bundle without it. A stub is enough:
-      # this job exists to check the Worker, the smoke test only calls /api/*, and the real
-      # frontend build is covered by test.yml.
+      # this job exists to check the Worker, and the real
+      # frontend build is covered by test.yml. The stub index.html lets the smoke test check that
+      # the Worker serves the app document under /opengym/ with its headers.
       - name: Stub the asset directory
-        run: mkdir -p frontend/dist && touch frontend/dist/.keep
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html><title>Pump It Training</title>\n' > frontend/dist/index.html
 
       # Catches broken imports, a bad wrangler.jsonc, and the 3 MB Free-plan size cap. Both
       # configs are checked: the generic one the Deploy button uses, and the merged one this

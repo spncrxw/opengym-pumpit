@@ -6,6 +6,7 @@ import { useStore } from '../store/useStore.js'
 export default function StaffBanner() {
   const actor = useStore(s => s.actor)
   const user = useStore(s => s.user)
+  const profile = useStore(s => s.profile)
   const on = actor?.kind === 'staff' && !!user
   useEffect(() => {
     document.documentElement.classList.toggle('has-staff-banner', on)
@@ -14,7 +15,9 @@ export default function StaffBanner() {
   if (!on) return null
   return (
     <div className="staff-banner" role="status">
-      Staff: {actor.name} is editing {user.name}&rsquo;s Training
+      {profile === 'library'
+        ? `Staff: ${actor.name} is editing the Template library`
+        : `Staff: ${actor.name} is editing ${user.name}\u2019s Training`}
     </div>
   )
 }

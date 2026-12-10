@@ -91,6 +91,45 @@ export class Store {
     return (r.meta?.changes || 0) > 0
   }
 
+  /* ---------- Pump It: weekly plan templates ---------- */
+
+  async listPlans() {
+    const { results } = await this.db
+      .prepare('SELECT id, name, note, week FROM training_plans ORDER BY created, id')
+      .all()
+    return results.map(rowToPlan)
+  }
+
+  async getPlan(id) {
+    const r = await this.db
+      .prepare('SELECT id, name, note, week FROM training_plans WHERE id = ?')
+      .bind(id)
+      .first()
+    return r ? rowToPlan(r) : null
+  }
+
+  async insertPlan(p) {
+    const now = Date.now()
+    await this.db
+      .prepare(
+        'INSERT INTO training_plans (id, name, note, week, created, updated) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .bind(p.id, p.name, p.note || '', JSON.stringify(p.week || {}), now, now)
+      .run()
+  }
+
+  async updatePlan(p) {
+    await this.db
+      .prepare('UPDATE training_plans SET name = ?, note = ?, week = ?, updated = ? WHERE id = ?')
+      .bind(p.name, p.note || '', JSON.stringify(p.week || {}), Date.now(), p.id)
+      .run()
+  }
+
+  async deletePlan(id) {
+    const r = await this.db.prepare('DELETE FROM training_plans WHERE id = ?').bind(id).run()
+    return (r.meta?.changes || 0) > 0
+  }
+
   async staffAudit(rec) {
     await this.db
       .prepare(
@@ -499,6 +538,7 @@ function rowToUser(r) {
     admin: !!r.admin,
     disabled: !!r.disabled,
     invitedBy: r.invited_by,
+    pumpitMemberId: r.pumpit_member_id || null,
     lastReminder: r.last_reminder,
     reminder: { on: !!r.reminder_on, time: r.reminder_time, tz: r.reminder_tz },
     lang: r.lang,
@@ -506,6 +546,10 @@ function rowToUser(r) {
     workouts: r.workouts,
     lastWorkout: r.last_workout
   }
+}
+
+function rowToPlan(r) {
+  return { id: r.id, name: r.name, note: r.note || '', week: safeJson(r.week, {}) }
 }
 
 function safeJson(text, fallback) {

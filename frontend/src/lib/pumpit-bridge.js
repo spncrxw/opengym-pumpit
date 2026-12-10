@@ -10,8 +10,7 @@ import { postToParent, readyMessage } from './pumpit-parent.js'
 async function applyAndPush(mutator) {
   const st = useStore.getState()
   st.update(mutator, false) // pushed right below instead of after the usual debounce
-  await useStore.getState().pushState()
-  return localStorage.getItem('gym_dirty') !== '1'
+  return (await useStore.getState().pushState()) === true
 }
 
 async function onMessage(event) {

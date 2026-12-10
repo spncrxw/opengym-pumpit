@@ -38,7 +38,7 @@
       "binding": "DB",
       "database_name": "pumpit-training-dev",
       // Set when the database is created (wrangler d1 create pumpit-training-dev).
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "08e9605d-923d-4de0-82e5-6f027a581c93",
       "migrations_dir": "migrations"
     }
   ],

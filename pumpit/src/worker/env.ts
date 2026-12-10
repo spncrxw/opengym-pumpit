@@ -2,13 +2,13 @@
 // secrets have none (no SESSION_SECRET: the Worker refuses to answer; no TRAINING_HANDOFF_SECRET:
 // every handoff is refused).
 
-import type { RestTimers } from "./scheduler.ts";
+import type { RestTimerNamespace, SqlDatabase } from "./bindings.ts";
 
 export interface TrainingEnv {
-  readonly DB: D1Database;
+  readonly DB: SqlDatabase;
   readonly ASSETS: Fetcher;
   /** The one rest-timer scheduler (scheduler.ts). */
-  readonly REST_TIMERS: DurableObjectNamespace<RestTimers>;
+  readonly REST_TIMERS: RestTimerNamespace;
   readonly SESSION_SECRET?: string;
   readonly TRAINING_HANDOFF_SECRET?: string;
   readonly BASE_PATH?: string;

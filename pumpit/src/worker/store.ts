@@ -1,5 +1,6 @@
 // The D1 layer (migrations/). Every value is a bound parameter (R183).
 
+import type { SqlDatabase } from "./bindings.ts";
 import { isRecord, parseJson } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 
@@ -116,9 +117,9 @@ export function chunksOf(text: string): string[] {
 }
 
 export class Store {
-  readonly #db: D1Database;
+  readonly #db: SqlDatabase;
 
-  constructor(db: D1Database) {
+  constructor(db: SqlDatabase) {
     this.#db = db;
   }
 

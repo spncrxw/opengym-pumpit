@@ -28,7 +28,7 @@ export function withSecurityHeaders(response: Response, scriptHashes: ReadonlyAr
   const out = new Response(response.body, response);
 
   out.headers.set("Content-Security-Policy", contentSecurityPolicy(scriptHashes));
-  out.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  out.headers.set("X-Robots-Tag", "noindex");
   out.headers.set("X-Content-Type-Options", "nosniff");
   out.headers.set("Referrer-Policy", "same-origin");
   out.headers.delete("X-Frame-Options");

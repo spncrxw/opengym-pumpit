@@ -15,8 +15,14 @@ const WID_KEEP = 50;
 /** The server's own notes in a stored document, never sent to a client. */
 const SERVER_NOTES = new Set(["_unstamped", "_prior"]);
 
-/** Bookkeeping a write carries that is not a change of anything a person sees. */
-const BOOKKEEPING = new Set(["_ts", "_rev", "_wid", "_wids", "_unstamped", "_prior", "active", "edited", "deleted"]);
+/** Top-level keys that are not a change of anything a person sees: in-progress workout and sync bookkeeping. */
+const NOT_A_CHANGE = new Set(["active", "_ts", "_rev", "_wid", "_wids", "_unstamped", "_prior"]);
+
+/** Upstream sync-stamps.js's own bookkeeping, at any depth: the change stamps every edited entry carries. */
+const STAMPS = new Set(["_ts", "_f", "_u", "_rev", "_wid", "_wids", "_unstamped", "_prior", "edited", "deleted", "undone"]);
+
+/** A value as a person sees it: without stamps, so restamping an entry is not a change to it. */
+const content = (value: JsonValue | undefined): string => JSON.stringify(value ?? null, (key: string, inner: JsonValue) => (STAMPS.has(key) ? undefined : inner));
 
 /** Top-level document keys as a Member reads them in "Changes by Pump It staff"; the rest are Settings. */
 const AREAS = new Map([
@@ -146,7 +152,7 @@ export function changedAreas(before: JsonObject | null, after: JsonObject): stri
   const keys = new Set([...Object.keys(old), ...Object.keys(after)]);
 
   const areas = [...keys].flatMap((key) =>
-    BOOKKEEPING.has(key) || JSON.stringify(old[key] ?? null) === JSON.stringify(after[key] ?? null) ? [] : [AREAS.get(key) ?? "Settings"],
+    NOT_A_CHANGE.has(key) || content(old[key]) === content(after[key]) ? [] : [AREAS.get(key) ?? "Settings"],
   );
 
   return [...new Set(areas)];

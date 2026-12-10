@@ -10,8 +10,8 @@
   },
   "scripts": {
     "build": "npm --prefix ../upstream/frontend ci --ignore-scripts && npm --prefix ../upstream/frontend run build && bash scripts/stage-media.sh",
-    "test": "node --test 'test/**/*.test.ts' && npm --prefix ../upstream/frontend exec -- vitest run --config ../../pumpit/vitest.config.ts",
-    "test:worker": "node --test 'test/**/*.test.ts'",
+    "test": "npm run test:worker && npm run test:app",
+    "test:worker": "node --test 'test/worker/*.test.ts'",
     "test:app": "npm --prefix ../upstream/frontend exec -- vitest run --config ../../pumpit/vitest.config.ts",
     "typecheck": "tsc -p tsconfig.json",
     "dev": "wrangler dev -c wrangler.dev.jsonc",
@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261119.1",
+    "@types/node": "26.1.1",
     "typescript": "7.0.2",
     "wrangler": "4.165.0"
   }

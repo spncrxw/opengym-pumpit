@@ -5,8 +5,8 @@
 // server does not offer that".
 
 import { cleanNext, testPush } from "./upstream.ts";
+import type { RestTimerScheduler } from "./bindings.ts";
 import type { Settings, TrainingEnv } from "./env.ts";
-import type { RestTimers } from "./scheduler.ts";
 import { LIBRARY_ID } from "./handoff.ts";
 import type { Actor } from "./handoff.ts";
 import { isFiniteNumber, isRecord, isText, parseJson } from "./json.ts";
@@ -326,7 +326,7 @@ const pushTest: Handler = async (context) => {
   return json(200, { ok: true });
 };
 
-const restTimers = (env: TrainingEnv): DurableObjectStub<RestTimers> => env.REST_TIMERS.get(env.REST_TIMERS.idFromName("rest-timers"));
+const restTimers = (env: TrainingEnv): RestTimerScheduler => env.REST_TIMERS.get(env.REST_TIMERS.idFromName("rest-timers"));
 
 const restTimer: Handler = async (context) => {
   const who = await signedIn(context);
